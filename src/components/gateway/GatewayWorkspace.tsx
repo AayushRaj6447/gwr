@@ -18,7 +18,7 @@ import {
 import { IntroSplash } from './IntroSplash';
 import { FolderCard } from './FolderCard';
 import { CornerBrackets } from './CornerBrackets';
-import { BallBeamSimulator } from './BallBeamSimulator';
+import { ControlSystemsSimulationLab } from './ControlSystemsSimulationLab';
 import { ControlNotesView } from './ControlNotesView';
 import { ModuleNotesView, type OtherModuleKey } from './ModuleNotesView';
 import { ModuleSimulationView } from './ModuleSimulations';
@@ -81,9 +81,9 @@ const MODULES: ModuleConfig[] = [
       'Handwritten notes & PPT decks, study guide to full PID, and embedded Ball & Beam lab.',
     notesPreview: ['PPTs & Notes', '6 Theory Modules', 'Embedded PID Sim'],
     simSubtitle:
-      'Full 8-level Ball & Beam PID Control Lab with 120 Hz RK4 physics, oscilloscope, and JS sandbox.',
-    simBadge: '8 LEVELS',
-    simPreview: ['Manual → JS → PID', '10s Oscilloscope', 'Wind Bias'],
+      'Stage 1: 8-level Ball & Beam PID Lab (120 Hz RK4). Stage 2: 5-IR Differential Drive PID Line Follower.',
+    simBadge: '2 STAGES',
+    simPreview: ['Stage 1: Ball & Beam', 'Stage 2: Line Follower', 'Live Oscilloscope'],
   },
   {
     id: 'processor-power',
@@ -430,7 +430,7 @@ export function GatewayWorkspace() {
         {route.view === 'simulation' && activeModule && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {activeModule.id === 'control-systems' ? (
-              <BallBeamSimulator className="flex-1 min-h-0 w-full" />
+              <ControlSystemsSimulationLab className="flex-1 min-h-0 w-full" />
             ) : (
               <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <div className="shrink-0 px-4 sm:px-6 py-3 bg-white/85 border-b border-[#E7E1D6] flex items-center justify-between gap-3">

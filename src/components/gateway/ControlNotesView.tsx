@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { BookOpen, Play, Sliders, Activity, Code2, Gauge } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
-import { BallBeamSimulator } from './BallBeamSimulator';
+import { ControlSystemsSimulationLab } from './ControlSystemsSimulationLab';
 import { HandwrittenNotesSection } from './HandwrittenNotesSection';
 
 interface NoteSection {
@@ -141,17 +141,18 @@ export function ControlNotesView() {
             }`}
           >
             <Play className="w-3.5 h-3.5" />
-            <span>02 // Ball & Beam Simulation</span>
+            <span>02 // Simulation Lab (2 Stages)</span>
           </button>
         </div>
 
         <div className="hidden md:flex items-center gap-3 text-[11px] eyantra-mono text-[#78716C]">
           <span className="inline-flex items-center gap-1">
             <Gauge className="w-3.5 h-3.5 text-[#F26419]" />
-            120 Hz RK4
+            Stage 1: Ball &amp; Beam
           </span>
           <span className="inline-flex items-center gap-1">
-            <Activity className="w-3.5 h-3.5 text-[#0D9488]" />8 Lab Stages
+            <Activity className="w-3.5 h-3.5 text-[#0D9488]" />
+            Stage 2: Line Follower
           </span>
         </div>
       </div>
@@ -159,7 +160,12 @@ export function ControlNotesView() {
       {/* Tab Panel Content */}
       {activeTab === 'simulation' ? (
         <div className="flex-1 min-h-0 flex flex-col">
-          <BallBeamSimulator key={simKey} initialLevel={simStartLevel} className="flex-1 min-h-0 w-full" />
+          <ControlSystemsSimulationLab
+            key={simKey}
+            initialStage={1}
+            initialLevel={simStartLevel}
+            className="flex-1 min-h-0 w-full"
+          />
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
