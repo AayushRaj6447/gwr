@@ -1,4 +1,11 @@
 {
   "version": 1,
-  "items": {}
+  "items": {
+    "control-systems/CS -1.pdf": {
+      "title": "CS1 PDF",
+      "format": "PDF",
+      "hidden": false,
+      "order": 1
+    }
+  }
 }

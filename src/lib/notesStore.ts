@@ -46,7 +46,10 @@ export function getGitHubRepoConfig(): {
   return {
     owner: process.env.GITHUB_OWNER?.trim() || 'AayushRaj6447',
     repo: process.env.GITHUB_REPO?.trim() || 'gwr',
-    branch: process.env.GITHUB_BRANCH?.trim() || 'main',
+    branch:
+      process.env.GITHUB_BRANCH?.trim() ||
+      process.env.VERCEL_GIT_COMMIT_REF?.trim() ||
+      'Main',
     token: process.env.GITHUB_TOKEN?.trim() || '',
   };
 }
@@ -175,6 +178,14 @@ async function fetchGitHubModuleFiles(
     });
 
     if (res.status === 404) {
+      const errBody = await res.text().catch(() => '');
+      if (errBody.includes('No commit found for the ref')) {
+        return {
+          files: [],
+          ok: false,
+          error: `Branch "${branch}" not found on ${owner}/${repo}. Set GITHUB_BRANCH to your default branch.`,
+        };
+      }
       return { files: [], ok: true };
     }
     if (!res.ok) {
