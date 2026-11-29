@@ -5,7 +5,15 @@
       "title": "CS1 PDF",
       "format": "PDF",
       "hidden": false,
-      "order": 1
+      "order": 1,
+      "updatedAt": "2026-11-29T18:20:10.918Z"
+    },
+    "processor-power/PPA (PROCESSOR & POWER ARCH) 1.pdf": {
+      "title": "PPA 1",
+      "format": "PDF",
+      "hidden": false,
+      "order": 0,
+      "updatedAt": "2026-11-29T18:20:10.918Z"
     }
   }
 }
