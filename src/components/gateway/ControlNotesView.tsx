@@ -141,18 +141,18 @@ export function ControlNotesView() {
             }`}
           >
             <Play className="w-3.5 h-3.5" />
-            <span>02 // Simulation Lab (2 Stages)</span>
+            <span>02 // Simulation Lab (3 Stages)</span>
           </button>
         </div>
 
-        <div className="hidden md:flex items-center gap-3 text-[11px] eyantra-mono text-[#78716C]">
+        <div className="hidden lg:flex items-center gap-3 text-[11px] eyantra-mono text-[#78716C]">
           <span className="inline-flex items-center gap-1">
             <Gauge className="w-3.5 h-3.5 text-[#F26419]" />
-            Stage 1: Ball &amp; Beam
+            Ball &amp; Beam
           </span>
           <span className="inline-flex items-center gap-1">
             <Activity className="w-3.5 h-3.5 text-[#0D9488]" />
-            Stage 2: Line Follower
+            Line Follower · Self-Balancing
           </span>
         </div>
       </div>

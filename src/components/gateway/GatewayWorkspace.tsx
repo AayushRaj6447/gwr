@@ -81,9 +81,9 @@ const MODULES: ModuleConfig[] = [
       'Handwritten notes & PPT decks, study guide to full PID, and embedded Ball & Beam lab.',
     notesPreview: ['PPTs & Notes', '6 Theory Modules', 'Embedded PID Sim'],
     simSubtitle:
-      'Stage 1: 8-level Ball & Beam PID Lab (120 Hz RK4). Stage 2: 5-IR Differential Drive PID Line Follower.',
-    simBadge: '2 STAGES',
-    simPreview: ['Stage 1: Ball & Beam', 'Stage 2: Line Follower', 'Live Oscilloscope'],
+      'Stage 1: Ball & Beam PID (120 Hz). Stage 2: 5-IR Line Follower PID. Stage 3: Cascaded Self-Balancing Bot.',
+    simBadge: '3 STAGES',
+    simPreview: ['Ball & Beam', 'Line Follower', 'Self-Balancing'],
   },
   {
     id: 'processor-power',

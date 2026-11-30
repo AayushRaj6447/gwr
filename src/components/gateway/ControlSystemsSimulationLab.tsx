@@ -1,17 +1,24 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Activity, Compass, Sliders } from 'lucide-react';
+import { Activity, Compass, Scale, Sliders } from 'lucide-react';
 import { BallBeamSimulator } from './BallBeamSimulator';
 import { PidLineFollowerLab } from './PidLineFollowerLab';
+import { CascadedPidBalancerLab } from './CascadedPidBalancerLab';
 
-export type ControlSimStage = 1 | 2;
+export type ControlSimStage = 1 | 2 | 3;
 
 export interface ControlSystemsSimulationLabProps {
   className?: string;
   initialStage?: ControlSimStage;
   initialLevel?: number;
 }
+
+const STAGE_DESCRIPTIONS: Record<ControlSimStage, string> = {
+  1: 'Stage 1: 120 Hz RK4 · 8 Levels',
+  2: 'Stage 2: 50 Hz · 5-IR Differential Drive',
+  3: 'Stage 3: 50 Hz · Cascaded RK4 Inverted Pendulum',
+};
 
 export function ControlSystemsSimulationLab({
   className = 'flex-1 min-h-0 w-full',
@@ -58,25 +65,36 @@ export function ControlSystemsSimulationLab({
             <Compass className="w-3.5 h-3.5" />
             <span>Stage 02 // Line Follower PID</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={stage === 3}
+            onClick={() => setStage(3)}
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg eyantra-mono text-xs font-bold transition cursor-pointer ${
+              stage === 3
+                ? 'bg-[#0D9488] text-white shadow-sm'
+                : 'bg-white text-[#57534E] border border-[#DED7CB] hover:border-[#0D9488]'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>Stage 03 // Cascaded Self-Balancing</span>
+          </button>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2 eyantra-mono text-[11px] text-[#78716C]">
+        <div className="hidden xl:flex items-center gap-2 eyantra-mono text-[11px] text-[#78716C]">
           <Activity className="w-3.5 h-3.5 text-[#0D9488]" />
-          <span>
-            {stage === 1
-              ? 'Stage 1: 120 Hz RK4 · 8 Levels'
-              : 'Stage 2: 50 Hz · 5-IR Differential Drive'}
-          </span>
+          <span>{STAGE_DESCRIPTIONS[stage]}</span>
         </div>
       </div>
 
       {/* Active Stage */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {stage === 1 ? (
+        {stage === 1 && (
           <BallBeamSimulator initialLevel={initialLevel} className="flex-1 min-h-0 w-full" />
-        ) : (
-          <PidLineFollowerLab className="flex-1 min-h-0 w-full" />
         )}
+        {stage === 2 && <PidLineFollowerLab className="flex-1 min-h-0 w-full" />}
+        {stage === 3 && <CascadedPidBalancerLab className="flex-1 min-h-0 w-full" />}
       </div>
     </div>
   );
