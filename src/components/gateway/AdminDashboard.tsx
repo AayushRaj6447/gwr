@@ -7,19 +7,32 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ClipboardList,
+  Database,
   ExternalLink,
   Eye,
   EyeOff,
   FolderGit2,
+  GraduationCap,
   LogOut,
+  Plus,
+  Presentation,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
   ShieldCheck,
+  Trash2,
+  Users,
 } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
 import { clearClientNotesCache } from './HandwrittenNotesSection';
+import type {
+  AssignmentSubmission,
+  ClubAssignment,
+  StudentProfile,
+  SubmissionStatus,
+} from '@/lib/clubTypes';
 import {
   formatBytes,
   formatFileNameAsTitle,
@@ -37,12 +50,19 @@ interface AdminDashboardProps {
   username: string;
   expiresAtIso: string;
   upstashEnabled: boolean;
+  mongoConfigured: boolean;
+  portalPath: string;
   initialDecks: ResolvedNoteDeck[];
   initialMetadata: NotesMetadataFile;
   repoInfo: NotesRepoInfo;
   initialDiscoverySource: 'github' | 'local' | 'manifest';
   initialGithubError?: string;
+  initialStudents: StudentProfile[];
+  initialAssignments: ClubAssignment[];
+  initialSubmissions: AssignmentSubmission[];
 }
+
+type AdminTab = 'notes' | 'students' | 'assignments';
 
 interface DraftDeckFields {
   title: string;
@@ -52,6 +72,12 @@ interface DraftDeckFields {
   order: string;
   previewImageUrl: string;
   hidden: boolean;
+}
+
+interface ReviewDraft {
+  score: string;
+  feedback: string;
+  status: SubmissionStatus;
 }
 
 function toDraftMap(
@@ -119,19 +145,38 @@ function serializeDraftsToItems(
   return items;
 }
 
+function toReviewDraftMap(subs: AssignmentSubmission[]): Record<string, ReviewDraft> {
+  const map: Record<string, ReviewDraft> = {};
+  for (const sub of subs) {
+    map[sub.id] = {
+      score: sub.score !== null ? String(sub.score) : '',
+      feedback: sub.feedback,
+      status: sub.status,
+    };
+  }
+  return map;
+}
+
 export function AdminDashboard({
   username,
   expiresAtIso,
   upstashEnabled,
+  mongoConfigured,
+  portalPath,
   initialDecks,
   initialMetadata,
   repoInfo,
   initialDiscoverySource,
   initialGithubError,
+  initialStudents,
+  initialAssignments,
+  initialSubmissions,
 }: AdminDashboardProps) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const [activeTab, setActiveTab] = useState<AdminTab>('notes');
 
+  // Notes state
   const [decks, setDecks] = useState<ResolvedNoteDeck[]>(initialDecks);
   const [metadata, setMetadata] = useState<NotesMetadataFile>(initialMetadata);
   const [drafts, setDrafts] = useState<Record<string, DraftDeckFields>>(() =>
@@ -140,10 +185,8 @@ export function AdminDashboard({
   const [baselineJson, setBaselineJson] = useState<string>(() =>
     JSON.stringify(toDraftMap(initialDecks, initialMetadata))
   );
-
   const [discoverySource, setDiscoverySource] = useState(initialDiscoverySource);
   const [githubError, setGithubError] = useState<string | undefined>(initialGithubError);
-
   const [selectedModule, setSelectedModule] = useState<'all' | NotesModuleKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -152,6 +195,31 @@ export function AdminDashboard({
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  // Students roster state
+  const [students, setStudents] = useState<StudentProfile[]>(initialStudents);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [batchFilter, setBatchFilter] = useState<string>('all');
+  const [loadingStudents, setLoadingStudents] = useState(false);
+
+  // Assignments & grading state
+  const [assignments, setAssignments] = useState<ClubAssignment[]>(initialAssignments);
+  const [submissions, setSubmissions] = useState<AssignmentSubmission[]>(initialSubmissions);
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>(() =>
+    toReviewDraftMap(initialSubmissions)
+  );
+  const [newTitle, setNewTitle] = useState('');
+  const [newModule, setNewModule] = useState<NotesModuleKey>('control-systems');
+  const [newDueDate, setNewDueDate] = useState('');
+  const [newMaxMarks, setNewMaxMarks] = useState('100');
+  const [newResourceUrl, setNewResourceUrl] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [creatingAssignment, setCreatingAssignment] = useState(false);
+  const [assignmentMsg, setAssignmentMsg] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [savingReviewId, setSavingReviewId] = useState<string | null>(null);
 
   const hasUnsavedChanges = useMemo(
     () => JSON.stringify(drafts) !== baselineJson,
@@ -171,6 +239,33 @@ export function AdminDashboard({
       );
     });
   }, [decks, selectedModule, searchQuery, drafts]);
+
+  const availableBatches = useMemo(() => {
+    const set = new Set(students.map((s) => s.batch).filter(Boolean));
+    return Array.from(set).sort().reverse();
+  }, [students]);
+
+  const filteredStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    return students.filter((s) => {
+      if (batchFilter !== 'all' && s.batch !== batchFilter) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.roll.toLowerCase().includes(q) ||
+        s.email.toLowerCase().includes(q) ||
+        s.branch.toLowerCase().includes(q)
+      );
+    });
+  }, [students, studentSearch, batchFilter]);
+
+  const submissionsByEmail = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const sub of submissions) {
+      counts[sub.studentEmail] = (counts[sub.studentEmail] || 0) + 1;
+    }
+    return counts;
+  }, [submissions]);
 
   const updateDraft = <K extends keyof DraftDeckFields>(
     id: string,
@@ -291,6 +386,135 @@ export function AdminDashboard({
     }
   };
 
+  const handleRefreshStudents = async () => {
+    setLoadingStudents(true);
+    try {
+      const res = await fetch('/api/admin/students', { cache: 'no-store' });
+      const data = (await res.json()) as { students?: StudentProfile[] };
+      if (res.ok && Array.isArray(data.students)) {
+        setStudents(data.students);
+      }
+    } finally {
+      setLoadingStudents(false);
+    }
+  };
+
+  const handleRefreshAssignments = async () => {
+    const res = await fetch('/api/admin/assignments', { cache: 'no-store' });
+    const data = (await res.json()) as {
+      assignments?: ClubAssignment[];
+      submissions?: AssignmentSubmission[];
+    };
+    if (res.ok && Array.isArray(data.assignments) && Array.isArray(data.submissions)) {
+      setAssignments(data.assignments);
+      setSubmissions(data.submissions);
+      setReviewDrafts(toReviewDraftMap(data.submissions));
+    }
+  };
+
+  const handleCreateAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) {
+      setAssignmentMsg({ kind: 'error', text: 'Enter an assignment title.' });
+      return;
+    }
+    setCreatingAssignment(true);
+    setAssignmentMsg(null);
+    try {
+      const res = await fetch('/api/admin/assignments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: newTitle.trim(),
+          moduleKey: newModule,
+          dueDate: newDueDate.trim(),
+          maxMarks: Number(newMaxMarks) || 100,
+          resourceUrl: newResourceUrl.trim(),
+          description: newDescription.trim(),
+          published: true,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        assignment?: ClubAssignment;
+        error?: string;
+      };
+      if (!res.ok || !data.assignment) {
+        setAssignmentMsg({ kind: 'error', text: data.error || 'Failed to create assignment.' });
+        return;
+      }
+      setAssignments((prev) => [data.assignment!, ...prev]);
+      setNewTitle('');
+      setNewDueDate('');
+      setNewResourceUrl('');
+      setNewDescription('');
+      setAssignmentMsg({ kind: 'success', text: `Published "${data.assignment.title}".` });
+    } catch {
+      setAssignmentMsg({ kind: 'error', text: 'Network error while creating assignment.' });
+    } finally {
+      setCreatingAssignment(false);
+    }
+  };
+
+  const handleTogglePublished = async (assignment: ClubAssignment) => {
+    const res = await fetch('/api/admin/assignments', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: assignment.id, published: !assignment.published }),
+    });
+    const data = (await res.json()) as { ok?: boolean; assignment?: ClubAssignment };
+    if (res.ok && data.assignment) {
+      setAssignments((prev) => prev.map((a) => (a.id === assignment.id ? data.assignment! : a)));
+    }
+  };
+
+  const handleDeleteAssignment = async (id: string) => {
+    const res = await fetch(`/api/admin/assignments?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setAssignments((prev) => prev.filter((a) => a.id !== id));
+      setSubmissions((prev) => prev.filter((s) => s.assignmentId !== id));
+    }
+  };
+
+  const handleSaveReview = async (submissionId: string) => {
+    const draft = reviewDrafts[submissionId];
+    if (!draft) return;
+    setSavingReviewId(submissionId);
+    setAssignmentMsg(null);
+    try {
+      const res = await fetch('/api/admin/submissions', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: submissionId,
+          score: draft.score.trim() === '' ? null : Number(draft.score),
+          feedback: draft.feedback,
+          status: draft.status,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        submission?: AssignmentSubmission;
+        error?: string;
+      };
+      if (!res.ok || !data.submission) {
+        setAssignmentMsg({ kind: 'error', text: data.error || 'Failed to save review.' });
+        return;
+      }
+      setSubmissions((prev) => prev.map((s) => (s.id === submissionId ? data.submission! : s)));
+      setAssignmentMsg({
+        kind: 'success',
+        text: `Saved grade/feedback for ${data.submission.studentName} (${data.submission.studentRoll}).`,
+      });
+    } catch {
+      setAssignmentMsg({ kind: 'error', text: 'Network error while saving review.' });
+    } finally {
+      setSavingReviewId(null);
+    }
+  };
+
   const handleLogout = async () => {
     setSigningOut(true);
     await fetch('/api/admin/logout', { method: 'POST' });
@@ -309,7 +533,7 @@ export function AdminDashboard({
             <span>Lab Home</span>
           </Link>
           <span className="eyantra-mono text-xs font-bold text-[#1C1917] hidden sm:inline">
-            ADMIN CONSOLE · <span className="text-[#0D9488]">{username}</span>
+            ADMIN PORTAL · <span className="text-[#0D9488]">{username}</span>
           </span>
         </div>
 
@@ -332,10 +556,10 @@ export function AdminDashboard({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <span className="eyantra-mono text-[10px] font-bold tracking-[0.16em] uppercase text-[#0D9488]">
-                  AUTHENTICATED SESSION ACTIVE
+                  AUTHENTICATED PRIVATE PORTAL · {portalPath}
                 </span>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight mt-1">
-                  Gateway to Robotics 2 — Notes &amp; PPT Manager
+                  ROBOLUTION — Club Control Center
                 </h1>
                 <p className="text-xs sm:text-sm text-[#57534E] mt-1">
                   Session expires at{' '}
@@ -347,423 +571,970 @@ export function AdminDashboard({
                   <ShieldCheck className="w-4 h-4" />
                   <span>HttpOnly HMAC Cookie Verified</span>
                 </div>
-                <div className="text-[11px] text-[#A89F96]">
-                  Rate Limiter: {upstashEnabled ? 'Upstash Redis (Global)' : 'Per-Instance Memory'}
+                <div className="flex items-center gap-2 text-[11px] text-[#A89F96]">
+                  <Database className="w-3.5 h-3.5 text-[#F26419]" />
+                  <span>
+                    MongoDB Atlas:{' '}
+                    <strong className={mongoConfigured ? 'text-[#14B8A6]' : 'text-[#F26419]'}>
+                      {mongoConfigured ? 'Connected' : 'Not Configured'}
+                    </strong>
+                  </span>
                 </div>
                 <div className="text-[11px] text-[#A89F96]">
-                  GitHub Sync:{' '}
+                  Rate Limiter: {upstashEnabled ? 'Upstash Redis' : 'Instance Memory'} · GitHub:{' '}
                   <span className={repoInfo.tokenConfigured ? 'text-[#14B8A6]' : 'text-[#F26419]'}>
-                    {repoInfo.tokenConfigured
-                      ? `Connected (${repoInfo.owner}/${repoInfo.repo})`
-                      : 'Token Not Set (Read/Local Only)'}
+                    {repoInfo.tokenConfigured ? 'Connected' : 'Token Not Set'}
                   </span>
                 </div>
               </div>
             </div>
           </section>
 
-          {/* Module Deck Status (Click to filter) */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {NOTES_MODULES.map((mod) => {
-              const modDecks = decks.filter((d) => d.moduleKey === mod.key);
-              const visibleCount = modDecks.filter((d) => !(drafts[d.id]?.hidden ?? d.hidden)).length;
-              const isSelected = selectedModule === mod.key;
-              return (
-                <button
-                  key={mod.key}
-                  type="button"
-                  onClick={() => setSelectedModule(isSelected ? 'all' : mod.key)}
-                  className={`relative text-left bg-white border rounded-xl p-4 shadow-sm transition cursor-pointer ${
-                    isSelected
-                      ? 'border-[#F26419] ring-2 ring-[#F26419]/20'
-                      : 'border-[#E7E1D6] hover:border-[#F26419]'
-                  }`}
-                >
-                  <CornerBrackets color={isSelected ? '#0D9488' : '#F26419'} />
-                  <div className="eyantra-mono text-[10px] font-bold text-[#78716C]">{mod.label}</div>
-                  <div className="mt-1 flex items-baseline justify-between">
-                    <span className="text-2xl font-black text-[#1C1917]">{visibleCount}</span>
-                    <span className="eyantra-mono text-[10px] text-[#F26419] font-bold">
-                      {modDecks.length} IN GITHUB
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </section>
+          {/* Admin Section Tabs */}
+          <nav
+            aria-label="Admin Console Sections"
+            className="flex flex-wrap items-center gap-2 bg-white border border-[#E7E1D6] rounded-2xl p-2 shadow-sm"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('notes')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                activeTab === 'notes'
+                  ? 'bg-[#221D19] text-[#F5F0E8]'
+                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+              }`}
+            >
+              <Presentation className="w-4 h-4 text-[#F26419]" />
+              <span>Notes &amp; PPTs ({decks.length})</span>
+            </button>
 
-          {/* GitHub Upload Folders Guide */}
-          <section className="relative bg-white border border-[#E7E1D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-            <CornerBrackets color="#0D9488" />
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-3">
-              <div className="flex items-start gap-2.5">
-                <FolderGit2 className="w-5 h-5 text-[#0D9488] shrink-0 mt-0.5" />
-                <div>
-                  <h2 className="text-base sm:text-lg font-extrabold">
-                    Step 1 — Upload PDF / PPT Files Directly on GitHub
-                  </h2>
-                  <p className="text-xs text-[#57534E]">
-                    Drop files up to 100 MB directly into the matching folder on{' '}
-                    <code className="eyantra-mono font-semibold">
-                      {repoInfo.owner}/{repoInfo.repo} ({repoInfo.branch})
-                    </code>
-                    . No Vercel 4.5 MB limit.
-                  </p>
-                </div>
-              </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('students')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                activeTab === 'students'
+                  ? 'bg-[#221D19] text-[#F5F0E8]'
+                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+              }`}
+            >
+              <Users className="w-4 h-4 text-[#0D9488]" />
+              <span>BIT Mesra Students ({students.length})</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => void handleRefresh()}
-                disabled={refreshing}
-                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                <span>{refreshing ? 'Syncing...' : 'Refresh from GitHub'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('assignments')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                activeTab === 'assignments'
+                  ? 'bg-[#221D19] text-[#F5F0E8]'
+                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4 text-[#F26419]" />
+              <span>
+                Assignments ({assignments.length}) &amp; Submissions ({submissions.length})
+              </span>
+            </button>
+          </nav>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {NOTES_MODULES.map((mod) => (
-                <a
-                  key={mod.key}
-                  href={repoInfo.folders[mod.key]}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#E7E1D6] transition group"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-[#1C1917]">{mod.label}</div>
-                    <div className="eyantra-mono text-[11px] text-[#78716C] truncate">
-                      {mod.folderPath}/
-                    </div>
-                  </div>
-                  <span className="shrink-0 inline-flex items-center gap-1 eyantra-mono text-[10px] font-bold text-[#F26419] group-hover:underline">
-                    <span>Open Folder</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </span>
-                </a>
-              ))}
-            </div>
-
-            {!repoInfo.tokenConfigured && (
-              <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-3.5 flex items-start gap-2.5 text-xs text-[#9A3412]">
-                <AlertTriangle className="w-4 h-4 text-[#F26419] shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold">GITHUB_TOKEN is not set.</span> On Vercel, add{' '}
-                  <code className="eyantra-mono font-semibold">GITHUB_TOKEN</code> (Fine-Grained PAT
-                  with <span className="font-semibold">Contents: Read &amp; Write</span> on{' '}
-                  <code className="eyantra-mono">{repoInfo.owner}/{repoInfo.repo}</code>) so{' '}
-                  <code className="eyantra-mono">/admin</code> can fetch private repo files and save
-                  renamed titles straight to GitHub.
-                </div>
-              </div>
-            )}
-
-            {githubError && (
-              <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-xs text-[#991B1B] eyantra-mono">
-                GitHub warning ({discoverySource} fallback active): {githubError}
-              </div>
-            )}
-          </section>
-
-          {/* Step 2: Rename & Configure Detected Files */}
-          <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#F26419] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-            <CornerBrackets color="#F26419" />
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-4">
-              <div>
-                <h2 className="text-base sm:text-lg font-extrabold">
-                  Step 2 — Rename Display Titles &amp; Website Details
-                </h2>
-                <p className="text-xs text-[#57534E]">
-                  Edit how each GitHub file appears on the site. Saving commits only{' '}
-                  <code className="eyantra-mono">public/notes/metadata.json</code>.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                disabled={saving || decks.length === 0 || !hasUnsavedChanges}
-                onClick={() => void handleSaveAll()}
-                className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#F26419] hover:bg-[#EA580C] disabled:bg-[#D6CFC4] text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer disabled:cursor-not-allowed"
-              >
-                <Save className="w-4 h-4" />
-                <span>
-                  {saving
-                    ? 'Saving...'
-                    : hasUnsavedChanges
-                      ? 'Save Changes to GitHub'
-                      : 'All Changes Saved'}
-                </span>
-              </button>
-            </div>
-
-            {statusMessage && (
-              <div
-                role="status"
-                className={`rounded-xl p-3.5 text-xs flex items-center gap-2 ${
-                  statusMessage.kind === 'success'
-                    ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
-                    : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
-                }`}
-              >
-                {statusMessage.kind === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 shrink-0 text-[#E53935]" />
-                )}
-                <span>{statusMessage.text}</span>
-              </div>
-            )}
-
-            {/* Section Filter & Search */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedModule('all')}
-                  className={`px-2.5 py-1 rounded-lg eyantra-mono text-[11px] font-bold transition cursor-pointer ${
-                    selectedModule === 'all'
-                      ? 'bg-[#221D19] text-[#F5F0E8]'
-                      : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB] hover:border-[#F26419]'
-                  }`}
-                >
-                  All ({decks.length})
-                </button>
+          {/* ============================================================== */}
+          {/* TAB 1: NOTES & PPT MANAGER                                     */}
+          {/* ============================================================== */}
+          {activeTab === 'notes' && (
+            <>
+              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {NOTES_MODULES.map((mod) => {
-                  const count = decks.filter((d) => d.moduleKey === mod.key).length;
+                  const modDecks = decks.filter((d) => d.moduleKey === mod.key);
+                  const visibleCount = modDecks.filter(
+                    (d) => !(drafts[d.id]?.hidden ?? d.hidden)
+                  ).length;
+                  const isSelected = selectedModule === mod.key;
                   return (
                     <button
                       key={mod.key}
                       type="button"
-                      onClick={() => setSelectedModule(mod.key)}
-                      className={`px-2.5 py-1 rounded-lg eyantra-mono text-[11px] font-bold transition cursor-pointer ${
-                        selectedModule === mod.key
-                          ? 'bg-[#F26419] text-white'
-                          : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB] hover:border-[#F26419]'
+                      onClick={() => setSelectedModule(isSelected ? 'all' : mod.key)}
+                      className={`relative text-left bg-white border rounded-xl p-4 shadow-sm transition cursor-pointer ${
+                        isSelected
+                          ? 'border-[#F26419] ring-2 ring-[#F26419]/20'
+                          : 'border-[#E7E1D6] hover:border-[#F26419]'
                       }`}
                     >
-                      {mod.shortLabel} ({count})
+                      <CornerBrackets color={isSelected ? '#0D9488' : '#F26419'} />
+                      <div className="eyantra-mono text-[10px] font-bold text-[#78716C]">
+                        {mod.label}
+                      </div>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <span className="text-2xl font-black text-[#1C1917]">{visibleCount}</span>
+                        <span className="eyantra-mono text-[10px] text-[#F26419] font-bold">
+                          {modDecks.length} IN GITHUB
+                        </span>
+                      </div>
                     </button>
                   );
                 })}
-              </div>
+              </section>
 
-              <div className="relative sm:w-64">
-                <Search className="w-3.5 h-3.5 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter by filename or title..."
-                  className="w-full min-h-[36px] pl-8 pr-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                />
-              </div>
-            </div>
+              <section className="relative bg-white border border-[#E7E1D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#0D9488" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-3">
+                  <div className="flex items-start gap-2.5">
+                    <FolderGit2 className="w-5 h-5 text-[#0D9488] shrink-0 mt-0.5" />
+                    <div>
+                      <h2 className="text-base sm:text-lg font-extrabold">
+                        Step 1 — Upload PDF / PPT Files Directly on GitHub
+                      </h2>
+                      <p className="text-xs text-[#57534E]">
+                        Drop files up to 100 MB directly into the matching folder on{' '}
+                        <code className="eyantra-mono font-semibold">
+                          {repoInfo.owner}/{repoInfo.repo} ({repoInfo.branch})
+                        </code>
+                        .
+                      </p>
+                    </div>
+                  </div>
 
-            {/* File Cards */}
-            {filteredDecks.length === 0 ? (
-              <div className="rounded-xl bg-[#221D19] border border-[#3A322B] p-6 text-[#F5F0E8] space-y-2">
-                <div className="text-sm font-bold">No uploaded files found in this view</div>
-                <p className="text-xs text-[#A89F96] leading-relaxed">
-                  Upload a <code className="eyantra-mono text-[#5EEAD4]">.pdf</code>,{' '}
-                  <code className="eyantra-mono text-[#5EEAD4]">.ppt</code>, or{' '}
-                  <code className="eyantra-mono text-[#5EEAD4]">.pptx</code> file into one of the{' '}
-                  <code className="eyantra-mono">public/notes/&lt;section&gt;/</code> folders on
-                  GitHub, then click <span className="font-semibold">Refresh from GitHub</span>.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredDecks.map((deck) => {
-                  const draft = drafts[deck.id];
-                  if (!draft) return null;
-                  const modInfo = NOTES_MODULES.find((m) => m.key === deck.moduleKey);
-                  const sizeLabel = formatBytes(deck.sizeBytes);
+                  <button
+                    type="button"
+                    onClick={() => void handleRefresh()}
+                    disabled={refreshing}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                    <span>{refreshing ? 'Syncing...' : 'Refresh from GitHub'}</span>
+                  </button>
+                </div>
 
-                  return (
-                    <article
-                      key={deck.id}
-                      className={`rounded-xl border p-4 space-y-3 transition ${
-                        draft.hidden
-                          ? 'bg-[#F5F2EC] border-[#DED7CB] opacity-75'
-                          : 'bg-[#FAF7F2] border-[#E7E1D6]'
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {NOTES_MODULES.map((mod) => (
+                    <a
+                      key={mod.key}
+                      href={repoInfo.folders[mod.key]}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#E7E1D6] transition group"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#1C1917]">{mod.label}</div>
+                        <div className="eyantra-mono text-[11px] text-[#78716C] truncate">
+                          {mod.folderPath}/
+                        </div>
+                      </div>
+                      <span className="shrink-0 inline-flex items-center gap-1 eyantra-mono text-[10px] font-bold text-[#F26419] group-hover:underline">
+                        <span>Open Folder</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </span>
+                    </a>
+                  ))}
+                </div>
+
+                {!repoInfo.tokenConfigured && (
+                  <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-3.5 flex items-start gap-2.5 text-xs text-[#9A3412]">
+                    <AlertTriangle className="w-4 h-4 text-[#F26419] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold">GITHUB_TOKEN is not set.</span> Add{' '}
+                      <code className="eyantra-mono font-semibold">GITHUB_TOKEN</code> in Vercel to
+                      commit renamed titles directly to GitHub.
+                    </div>
+                  </div>
+                )}
+
+                {githubError && (
+                  <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-xs text-[#991B1B] eyantra-mono">
+                    GitHub warning ({discoverySource} fallback active): {githubError}
+                  </div>
+                )}
+              </section>
+
+              <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#F26419] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#F26419" />
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-4">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold">
+                      Step 2 — Rename Display Titles &amp; Website Details
+                    </h2>
+                    <p className="text-xs text-[#57534E]">
+                      Edit how each GitHub file appears on the site. Saving commits only{' '}
+                      <code className="eyantra-mono">public/notes/metadata.json</code>.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={saving || decks.length === 0 || !hasUnsavedChanges}
+                    onClick={() => void handleSaveAll()}
+                    className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#F26419] hover:bg-[#EA580C] disabled:bg-[#D6CFC4] text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>
+                      {saving
+                        ? 'Saving...'
+                        : hasUnsavedChanges
+                          ? 'Save Changes to GitHub'
+                          : 'All Changes Saved'}
+                    </span>
+                  </button>
+                </div>
+
+                {statusMessage && (
+                  <div
+                    role="status"
+                    className={`rounded-xl p-3.5 text-xs flex items-center gap-2 ${
+                      statusMessage.kind === 'success'
+                        ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                        : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                    }`}
+                  >
+                    {statusMessage.kind === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-[#E53935]" />
+                    )}
+                    <span>{statusMessage.text}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedModule('all')}
+                      className={`px-2.5 py-1 rounded-lg eyantra-mono text-[11px] font-bold transition cursor-pointer ${
+                        selectedModule === 'all'
+                          ? 'bg-[#221D19] text-[#F5F0E8]'
+                          : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB] hover:border-[#F26419]'
                       }`}
                     >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E7E1D6] pb-2.5">
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
-                            {modInfo?.label ?? deck.moduleKey}
-                          </span>
-                          <code className="eyantra-mono text-xs font-bold text-[#1C1917] truncate">
-                            {deck.fileName}
-                          </code>
-                          {sizeLabel && (
-                            <span className="eyantra-mono text-[10px] text-[#78716C]">
-                              {sizeLabel}
-                            </span>
-                          )}
-                        </div>
+                      All ({decks.length})
+                    </button>
+                    {NOTES_MODULES.map((mod) => {
+                      const count = decks.filter((d) => d.moduleKey === mod.key).length;
+                      return (
+                        <button
+                          key={mod.key}
+                          type="button"
+                          onClick={() => setSelectedModule(mod.key)}
+                          className={`px-2.5 py-1 rounded-lg eyantra-mono text-[11px] font-bold transition cursor-pointer ${
+                            selectedModule === mod.key
+                              ? 'bg-[#F26419] text-white'
+                              : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB] hover:border-[#F26419]'
+                          }`}
+                        >
+                          {mod.shortLabel} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <a
-                            href={deck.fileUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold transition"
-                          >
-                            <span>Test File URL</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => updateDraft(deck.id, 'hidden', !draft.hidden)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border eyantra-mono text-[10px] font-bold transition cursor-pointer ${
-                              draft.hidden
-                                ? 'bg-white text-[#78716C] border-[#DED7CB]'
-                                : 'bg-[#F0FDFA] text-[#0D9488] border-[#99F6E4]'
-                            }`}
-                          >
-                            {draft.hidden ? (
-                              <>
-                                <EyeOff className="w-3 h-3" />
-                                <span>Hidden</span>
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="w-3 h-3" />
-                                <span>Visible</span>
-                              </>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => resetDeckToFilenameDefault(deck)}
-                            title="Reset fields to filename defaults"
-                            className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] transition cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
+                  <div className="relative sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter by filename or title..."
+                      className="w-full min-h-[36px] pl-8 pr-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                    />
+                  </div>
+                </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                        <div className="sm:col-span-2 flex flex-col gap-1">
-                          <label
-                            htmlFor={`title-${deck.id}`}
-                            className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
-                          >
-                            Website Display Title
-                          </label>
-                          <input
-                            id={`title-${deck.id}`}
-                            type="text"
-                            value={draft.title}
-                            onChange={(e) => updateDraft(deck.id, 'title', e.target.value)}
-                            className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs font-semibold"
-                          />
-                        </div>
+                {filteredDecks.length === 0 ? (
+                  <div className="rounded-xl bg-[#221D19] border border-[#3A322B] p-6 text-[#F5F0E8] space-y-2">
+                    <div className="text-sm font-bold">No uploaded files found in this view</div>
+                    <p className="text-xs text-[#A89F96] leading-relaxed">
+                      Upload a <code className="eyantra-mono text-[#5EEAD4]">.pdf</code>,{' '}
+                      <code className="eyantra-mono text-[#5EEAD4]">.ppt</code>, or{' '}
+                      <code className="eyantra-mono text-[#5EEAD4]">.pptx</code> file into one of
+                      the <code className="eyantra-mono">public/notes/&lt;section&gt;/</code>{' '}
+                      folders on GitHub, then click{' '}
+                      <span className="font-semibold">Refresh from GitHub</span>.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredDecks.map((deck) => {
+                      const draft = drafts[deck.id];
+                      if (!draft) return null;
+                      const modInfo = NOTES_MODULES.find((m) => m.key === deck.moduleKey);
+                      const sizeLabel = formatBytes(deck.sizeBytes);
 
-                        <div className="flex flex-col gap-1">
-                          <label
-                            htmlFor={`fmt-${deck.id}`}
-                            className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
-                          >
-                            Format Badge
-                          </label>
-                          <select
-                            id={`fmt-${deck.id}`}
-                            value={draft.format}
-                            onChange={(e) =>
-                              updateDraft(deck.id, 'format', e.target.value as DeckFormat)
-                            }
-                            className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
-                          >
-                            <option value="PDF">PDF (Preview + Download)</option>
-                            <option value="PPTX">PPTX (Download)</option>
-                            <option value="PPT">PPT (Download)</option>
-                            <option value="NOTES">NOTES (Handwritten / Image)</option>
-                          </select>
-                        </div>
+                      return (
+                        <article
+                          key={deck.id}
+                          className={`rounded-xl border p-4 space-y-3 transition ${
+                            draft.hidden
+                              ? 'bg-[#F5F2EC] border-[#DED7CB] opacity-75'
+                              : 'bg-[#FAF7F2] border-[#E7E1D6]'
+                          }`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E7E1D6] pb-2.5">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
+                                {modInfo?.label ?? deck.moduleKey}
+                              </span>
+                              <code className="eyantra-mono text-xs font-bold text-[#1C1917] truncate">
+                                {deck.fileName}
+                              </code>
+                              {sizeLabel && (
+                                <span className="eyantra-mono text-[10px] text-[#78716C]">
+                                  {sizeLabel}
+                                </span>
+                              )}
+                            </div>
 
-                        <div className="grid grid-cols-2 gap-2">
-                          <div className="flex flex-col gap-1">
-                            <label
-                              htmlFor={`slides-${deck.id}`}
-                              className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
-                            >
-                              Slides
-                            </label>
-                            <input
-                              id={`slides-${deck.id}`}
-                              type="text"
-                              inputMode="numeric"
-                              placeholder="24"
-                              value={draft.slidesCount}
-                              onChange={(e) => updateDraft(deck.id, 'slidesCount', e.target.value)}
-                              className="min-h-[38px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
-                            />
+                            <div className="flex items-center gap-2 shrink-0">
+                              <a
+                                href={deck.fileUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold transition"
+                              >
+                                <span>Test File URL</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => updateDraft(deck.id, 'hidden', !draft.hidden)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border eyantra-mono text-[10px] font-bold transition cursor-pointer ${
+                                  draft.hidden
+                                    ? 'bg-white text-[#78716C] border-[#DED7CB]'
+                                    : 'bg-[#F0FDFA] text-[#0D9488] border-[#99F6E4]'
+                                }`}
+                              >
+                                {draft.hidden ? (
+                                  <>
+                                    <EyeOff className="w-3 h-3" />
+                                    <span>Hidden</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="w-3 h-3" />
+                                    <span>Visible</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => resetDeckToFilenameDefault(deck)}
+                                title="Reset fields to filename defaults"
+                                className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] transition cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex flex-col gap-1">
-                            <label
-                              htmlFor={`order-${deck.id}`}
-                              className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
-                            >
-                              Order
-                            </label>
-                            <input
-                              id={`order-${deck.id}`}
-                              type="text"
-                              inputMode="numeric"
-                              value={draft.order}
-                              onChange={(e) => updateDraft(deck.id, 'order', e.target.value)}
-                              className="min-h-[38px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
-                            />
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            <div className="sm:col-span-2 flex flex-col gap-1">
+                              <label
+                                htmlFor={`title-${deck.id}`}
+                                className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
+                              >
+                                Website Display Title
+                              </label>
+                              <input
+                                id={`title-${deck.id}`}
+                                type="text"
+                                value={draft.title}
+                                onChange={(e) => updateDraft(deck.id, 'title', e.target.value)}
+                                className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs font-semibold"
+                              />
+                            </div>
+
+                            <div className="flex flex-col gap-1">
+                              <label
+                                htmlFor={`fmt-${deck.id}`}
+                                className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
+                              >
+                                Format Badge
+                              </label>
+                              <select
+                                id={`fmt-${deck.id}`}
+                                value={draft.format}
+                                onChange={(e) =>
+                                  updateDraft(deck.id, 'format', e.target.value as DeckFormat)
+                                }
+                                className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                              >
+                                <option value="PDF">PDF (Preview + Download)</option>
+                                <option value="PPTX">PPTX (Download)</option>
+                                <option value="PPT">PPT (Download)</option>
+                                <option value="NOTES">NOTES (Handwritten / Image)</option>
+                              </select>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="flex flex-col gap-1">
+                                <label
+                                  htmlFor={`slides-${deck.id}`}
+                                  className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
+                                >
+                                  Slides
+                                </label>
+                                <input
+                                  id={`slides-${deck.id}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder="24"
+                                  value={draft.slidesCount}
+                                  onChange={(e) =>
+                                    updateDraft(deck.id, 'slidesCount', e.target.value)
+                                  }
+                                  className="min-h-[38px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                                />
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                <label
+                                  htmlFor={`order-${deck.id}`}
+                                  className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
+                                >
+                                  Order
+                                </label>
+                                <input
+                                  id={`order-${deck.id}`}
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={draft.order}
+                                  onChange={(e) => updateDraft(deck.id, 'order', e.target.value)}
+                                  className="min-h-[38px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="sm:col-span-2 flex flex-col gap-1">
+                              <label
+                                htmlFor={`sub-${deck.id}`}
+                                className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
+                              >
+                                Subtitle / Notes Summary
+                              </label>
+                              <input
+                                id={`sub-${deck.id}`}
+                                type="text"
+                                placeholder="e.g. Week 02 Lecture Slides · Prof. / Lead Name"
+                                value={draft.subtitle}
+                                onChange={(e) => updateDraft(deck.id, 'subtitle', e.target.value)}
+                                className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2 flex flex-col gap-1">
+                              <label
+                                htmlFor={`prev-${deck.id}`}
+                                className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
+                              >
+                                Optional Preview Image URL (for PPT/PPTX cover)
+                              </label>
+                              <input
+                                id={`prev-${deck.id}`}
+                                type="text"
+                                placeholder={`/notes/${deck.moduleKey}/cover.png`}
+                                value={draft.previewImageUrl}
+                                onChange={(e) =>
+                                  updateDraft(deck.id, 'previewImageUrl', e.target.value)
+                                }
+                                className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                              />
+                            </div>
                           </div>
-                        </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
 
-                        <div className="sm:col-span-2 flex flex-col gap-1">
-                          <label
-                            htmlFor={`sub-${deck.id}`}
-                            className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
-                          >
-                            Subtitle / Notes Summary
-                          </label>
-                          <input
-                            id={`sub-${deck.id}`}
-                            type="text"
-                            placeholder="e.g. Week 02 Lecture Slides · Prof. / Lead Name"
-                            value={draft.subtitle}
-                            onChange={(e) => updateDraft(deck.id, 'subtitle', e.target.value)}
-                            className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
-                          />
-                        </div>
+          {/* ============================================================== */}
+          {/* TAB 2: BIT MESRA STUDENTS ROSTER                               */}
+          {/* ============================================================== */}
+          {activeTab === 'students' && (
+            <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#0D9488] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+              <CornerBrackets color="#0D9488" />
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-4">
+                <div className="flex items-start gap-2.5">
+                  <GraduationCap className="w-5 h-5 text-[#0D9488] shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold">
+                      Registered BIT Mesra Students ({students.length})
+                    </h2>
+                    <p className="text-xs text-[#57534E]">
+                      Verified via Google OAuth (<code>btechXXXXX.2X@bitmesra.ac.in</code>) and
+                      stored in MongoDB Atlas.
+                    </p>
+                  </div>
+                </div>
 
-                        <div className="sm:col-span-2 flex flex-col gap-1">
-                          <label
-                            htmlFor={`prev-${deck.id}`}
-                            className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]"
-                          >
-                            Optional Preview Image URL (for PPT/PPTX cover)
-                          </label>
-                          <input
-                            id={`prev-${deck.id}`}
-                            type="text"
-                            placeholder={`/notes/${deck.moduleKey}/cover.png`}
-                            value={draft.previewImageUrl}
-                            onChange={(e) =>
-                              updateDraft(deck.id, 'previewImageUrl', e.target.value)
-                            }
-                            className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
-                          />
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshStudents()}
+                  disabled={loadingStudents || !mongoConfigured}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingStudents ? 'animate-spin' : ''}`} />
+                  <span>Refresh Roster</span>
+                </button>
               </div>
-            )}
-          </section>
+
+              {!mongoConfigured ? (
+                <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-4 text-xs text-[#9A3412]">
+                  Add <code className="eyantra-mono font-bold">MONGODB_URI</code> to Vercel
+                  environment variables to view student registrations.
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setBatchFilter('all')}
+                        className={`px-2.5 py-1 rounded-lg eyantra-mono text-[11px] font-bold cursor-pointer ${
+                          batchFilter === 'all'
+                            ? 'bg-[#221D19] text-[#F5F0E8]'
+                            : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB]'
+                        }`}
+                      >
+                        All Batches ({students.length})
+                      </button>
+                      {availableBatches.map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => setBatchFilter(b)}
+                          className={`px-2.5 py-1 rounded-lg eyantra-mono text-[11px] font-bold cursor-pointer ${
+                            batchFilter === b
+                              ? 'bg-[#0D9488] text-white'
+                              : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB]'
+                          }`}
+                        >
+                          Batch &apos;{b}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative sm:w-64">
+                      <Search className="w-3.5 h-3.5 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="search"
+                        value={studentSearch}
+                        onChange={(e) => setStudentSearch(e.target.value)}
+                        placeholder="Search roll, name, branch..."
+                        className="w-full min-h-[36px] pl-8 pr-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {filteredStudents.length === 0 ? (
+                    <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-6 text-center text-xs text-[#78716C]">
+                      No students found yet. Students will appear here as soon as they sign in with
+                      their <code>btechXXXXX.2X@bitmesra.ac.in</code> Google account.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse min-w-[680px]">
+                        <thead>
+                          <tr className="border-b border-[#E7E1D6] eyantra-mono text-[10px] uppercase text-[#78716C]">
+                            <th className="py-2 pr-3">Student</th>
+                            <th className="py-2 pr-3">Roll · Batch</th>
+                            <th className="py-2 pr-3">Branch · Track</th>
+                            <th className="py-2 pr-3">Submissions</th>
+                            <th className="py-2 pr-3">Links</th>
+                            <th className="py-2">Last Login</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#EFEAE1]">
+                          {filteredStudents.map((st) => (
+                            <tr key={st.id} className="hover:bg-[#FAF7F2]/60">
+                              <td className="py-2.5 pr-3">
+                                <div className="font-bold text-[#1C1917]">{st.name}</div>
+                                <div className="eyantra-mono text-[11px] text-[#78716C]">
+                                  {st.email}
+                                </div>
+                              </td>
+                              <td className="py-2.5 pr-3 eyantra-mono font-bold text-[#F26419]">
+                                {st.roll} · &apos;{st.batch}
+                              </td>
+                              <td className="py-2.5 pr-3">
+                                <span className="font-semibold text-[#1C1917]">
+                                  {st.branch || '—'}
+                                </span>
+                                <span className="block text-[11px] text-[#57534E]">
+                                  {NOTES_MODULES.find((m) => m.key === st.clubTrack)?.shortLabel ??
+                                    st.clubTrack}
+                                </span>
+                              </td>
+                              <td className="py-2.5 pr-3 eyantra-mono font-bold text-[#0D9488]">
+                                {submissionsByEmail[st.email] || 0}
+                              </td>
+                              <td className="py-2.5 pr-3">
+                                <div className="flex items-center gap-2">
+                                  {st.githubUrl ? (
+                                    <a
+                                      href={st.githubUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="eyantra-mono text-[10px] font-bold text-[#0D9488] hover:underline"
+                                    >
+                                      GitHub
+                                    </a>
+                                  ) : (
+                                    <span className="text-[#A89F96]">—</span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 eyantra-mono text-[11px] text-[#78716C]">
+                                {new Date(st.lastLoginAt).toLocaleDateString()}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 3: CLUB ASSIGNMENTS & SUBMISSIONS GRADING                  */}
+          {/* ============================================================== */}
+          {activeTab === 'assignments' && (
+            <div className="space-y-6">
+              {!mongoConfigured && (
+                <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-4 text-xs text-[#9A3412]">
+                  Add <code className="eyantra-mono font-bold">MONGODB_URI</code> to Vercel
+                  environment variables to create assignments and grade student submissions.
+                </div>
+              )}
+
+              {assignmentMsg && (
+                <div
+                  role="status"
+                  className={`rounded-xl p-3.5 text-xs flex items-center gap-2 ${
+                    assignmentMsg.kind === 'success'
+                      ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                      : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                  }`}
+                >
+                  {assignmentMsg.kind === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-[#E53935]" />
+                  )}
+                  <span>{assignmentMsg.text}</span>
+                </div>
+              )}
+
+              {/* Create New Assignment */}
+              <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#F26419] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#F26419" />
+                <div className="flex items-center justify-between border-b border-[#EFEAE1] pb-3">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold">Create Club Assignment</h2>
+                    <p className="text-xs text-[#57534E]">
+                      Published assignments appear immediately inside signed-in students&apos; Club
+                      Portal.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshAssignments()}
+                    disabled={!mongoConfigured}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] eyantra-mono text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Sync</span>
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreateAssignment} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="asg-title" className="text-xs font-bold">
+                      Assignment Title *
+                    </label>
+                    <input
+                      id="asg-title"
+                      type="text"
+                      required
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
+                      placeholder="e.g. Lab 01: Ball & Beam PID Tuning Report"
+                      className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="asg-mod" className="text-xs font-bold">
+                      Module Track
+                    </label>
+                    <select
+                      id="asg-mod"
+                      value={newModule}
+                      onChange={(e) => setNewModule(e.target.value as NotesModuleKey)}
+                      className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                    >
+                      {NOTES_MODULES.map((m) => (
+                        <option key={m.key} value={m.key}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="asg-due" className="text-xs font-bold">
+                      Due Date (optional)
+                    </label>
+                    <input
+                      id="asg-due"
+                      type="date"
+                      value={newDueDate}
+                      onChange={(e) => setNewDueDate(e.target.value)}
+                      className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="asg-marks" className="text-xs font-bold">
+                        Max Marks
+                      </label>
+                      <input
+                        id="asg-marks"
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={newMaxMarks}
+                        onChange={(e) => setNewMaxMarks(e.target.value)}
+                        className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="asg-res" className="text-xs font-bold">
+                        Resource Link
+                      </label>
+                      <input
+                        id="asg-res"
+                        type="url"
+                        value={newResourceUrl}
+                        onChange={(e) => setNewResourceUrl(e.target.value)}
+                        placeholder="https://..."
+                        className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2 flex flex-col gap-1">
+                    <label htmlFor="asg-desc" className="text-xs font-bold">
+                      Instructions / Deliverables
+                    </label>
+                    <textarea
+                      id="asg-desc"
+                      rows={3}
+                      value={newDescription}
+                      onChange={(e) => setNewDescription(e.target.value)}
+                      placeholder="Describe what students should submit (GitHub repo, simulation screenshot PDF, report link)..."
+                      className="p-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={creatingAssignment || !mongoConfigured}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#F26419] hover:bg-[#EA580C] text-white text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{creatingAssignment ? 'Publishing...' : 'Publish Assignment'}</span>
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              {/* Existing Assignments + Submissions Grading */}
+              <section className="relative bg-white border border-[#E7E1D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#0D9488" />
+                <h2 className="text-base sm:text-lg font-extrabold border-b border-[#EFEAE1] pb-3">
+                  Manage Assignments &amp; Review Submissions
+                </h2>
+
+                {assignments.length === 0 ? (
+                  <p className="text-xs text-[#78716C]">No assignments created yet.</p>
+                ) : (
+                  <div className="space-y-4">
+                    {assignments.map((asg) => {
+                      const asgSubs = submissions.filter((s) => s.assignmentId === asg.id);
+                      const modLabel =
+                        NOTES_MODULES.find((m) => m.key === asg.moduleKey)?.label ?? asg.moduleKey;
+
+                      return (
+                        <article
+                          key={asg.id}
+                          className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-3"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E7E1D6] pb-2.5">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
+                                  {modLabel}
+                                </span>
+                                <span className="eyantra-mono text-[10px] font-bold text-[#0D9488]">
+                                  {asg.maxMarks} PTS
+                                </span>
+                                {asg.dueDate && (
+                                  <span className="eyantra-mono text-[10px] text-[#78716C]">
+                                    Due: {asg.dueDate}
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="text-sm font-extrabold text-[#1C1917] mt-1">
+                                {asg.title}
+                              </h3>
+                              {asg.description && (
+                                <p className="text-xs text-[#57534E] mt-0.5">{asg.description}</p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void handleTogglePublished(asg)}
+                                className={`px-2.5 py-1 rounded-lg border eyantra-mono text-[10px] font-bold cursor-pointer ${
+                                  asg.published
+                                    ? 'bg-[#F0FDFA] text-[#0D9488] border-[#99F6E4]'
+                                    : 'bg-white text-[#78716C] border-[#DED7CB]'
+                                }`}
+                              >
+                                {asg.published ? 'Published' : 'Draft'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteAssignment(asg.id)}
+                                aria-label={`Delete ${asg.title}`}
+                                className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]">
+                              Student Submissions ({asgSubs.length})
+                            </div>
+
+                            {asgSubs.length === 0 ? (
+                              <div className="text-xs text-[#78716C] italic">
+                                No student submissions yet.
+                              </div>
+                            ) : (
+                              <div className="space-y-2.5">
+                                {asgSubs.map((sub) => {
+                                  const rDraft = reviewDrafts[sub.id] ?? {
+                                    score: '',
+                                    feedback: '',
+                                    status: 'submitted' as SubmissionStatus,
+                                  };
+                                  return (
+                                    <div
+                                      key={sub.id}
+                                      className="rounded-lg bg-white border border-[#DED7CB] p-3 space-y-2"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                          <span className="text-xs font-bold text-[#1C1917]">
+                                            {sub.studentName}
+                                          </span>{' '}
+                                          <span className="eyantra-mono text-[11px] font-bold text-[#F26419]">
+                                            ({sub.studentRoll} · &apos;{sub.studentBatch})
+                                          </span>
+                                          {sub.notes && (
+                                            <p className="text-[11px] text-[#57534E] mt-0.5">
+                                              Student note: {sub.notes}
+                                            </p>
+                                          )}
+                                        </div>
+                                        <a
+                                          href={sub.submissionUrl}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold transition"
+                                        >
+                                          <span>Open Submission</span>
+                                          <ExternalLink className="w-3 h-3" />
+                                        </a>
+                                      </div>
+
+                                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={asg.maxMarks}
+                                          step={0.5}
+                                          placeholder={`Score / ${asg.maxMarks}`}
+                                          value={rDraft.score}
+                                          onChange={(e) =>
+                                            setReviewDrafts((prev) => ({
+                                              ...prev,
+                                              [sub.id]: { ...rDraft, score: e.target.value },
+                                            }))
+                                          }
+                                          className="sm:col-span-2 min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
+                                        />
+                                        <select
+                                          value={rDraft.status}
+                                          onChange={(e) =>
+                                            setReviewDrafts((prev) => ({
+                                              ...prev,
+                                              [sub.id]: {
+                                                ...rDraft,
+                                                status: e.target.value as SubmissionStatus,
+                                              },
+                                            }))
+                                          }
+                                          className="sm:col-span-3 min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                                        >
+                                          <option value="submitted">Submitted</option>
+                                          <option value="reviewed">Reviewed / Graded</option>
+                                          <option value="needs_revision">Needs Revision</option>
+                                        </select>
+                                        <input
+                                          type="text"
+                                          placeholder="Mentor feedback..."
+                                          value={rDraft.feedback}
+                                          onChange={(e) =>
+                                            setReviewDrafts((prev) => ({
+                                              ...prev,
+                                              [sub.id]: { ...rDraft, feedback: e.target.value },
+                                            }))
+                                          }
+                                          className="sm:col-span-5 min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={savingReviewId === sub.id}
+                                          onClick={() => void handleSaveReview(sub.id)}
+                                          className="sm:col-span-2 min-h-[34px] px-3 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                        >
+                                          {savingReviewId === sub.id ? 'Saving...' : 'Save Grade'}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
         </div>
       </main>
     </div>

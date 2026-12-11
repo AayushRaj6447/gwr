@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import { flushSync } from 'react-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -11,7 +10,8 @@ import {
   Compass,
   Cpu,
   Eye,
-  Lock,
+  GraduationCap,
+  LogIn,
   Play,
   Sliders,
 } from 'lucide-react';
@@ -22,6 +22,8 @@ import { ControlSystemsSimulationLab } from './ControlSystemsSimulationLab';
 import { ControlNotesView } from './ControlNotesView';
 import { ModuleNotesView, type OtherModuleKey } from './ModuleNotesView';
 import { ModuleSimulationView } from './ModuleSimulations';
+import { StudentPortalModal } from './StudentPortalModal';
+import type { StudentProfile } from '@/lib/clubTypes';
 
 export type ModuleFolderId =
   | 'kinematics'
@@ -140,6 +142,56 @@ export function GatewayWorkspace() {
   const prefersReduced = useReducedMotion();
   const [showIntro, setShowIntro] = useState(true);
   const [route, setRoute] = useState<WorkspaceRoute>({ view: 'root' });
+  const [student, setStudent] = useState<StudentProfile | null>(null);
+  const [oauthConfigured, setOauthConfigured] = useState(true);
+  const [mongoConfigured, setMongoConfigured] = useState(true);
+  const [portalOpen, setPortalOpen] = useState(false);
+  const [authErrorCode, setAuthErrorCode] = useState<string | undefined>(undefined);
+  const [attemptedEmail, setAttemptedEmail] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get('authError') ?? undefined;
+    const attempted = params.get('attempted') ?? undefined;
+    const welcome = params.get('welcome');
+
+    if (err || welcome) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as {
+          student?: StudentProfile | null;
+          oauthConfigured?: boolean;
+          mongoConfigured?: boolean;
+        };
+      })
+      .then((data) => {
+        if (err) {
+          setShowIntro(false);
+          setAuthErrorCode(err);
+          setAttemptedEmail(attempted);
+          setPortalOpen(true);
+        } else if (welcome === '1') {
+          setShowIntro(false);
+          setPortalOpen(true);
+        }
+        if (!data) return;
+        setStudent(data.student ?? null);
+        if (typeof data.oauthConfigured === 'boolean') setOauthConfigured(data.oauthConfigured);
+        if (typeof data.mongoConfigured === 'boolean') setMongoConfigured(data.mongoConfigured);
+      })
+      .catch(() => {
+        if (err) {
+          setShowIntro(false);
+          setAuthErrorCode(err);
+          setAttemptedEmail(attempted);
+          setPortalOpen(true);
+        }
+      });
+  }, []);
 
   const navigateTo = useCallback(
     (nextRoute: WorkspaceRoute, direction: 'forward' | 'backward' = 'forward') => {
@@ -243,13 +295,32 @@ export function GatewayWorkspace() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <Link
-            href="/admin"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#221D19] text-[#57534E] hover:text-[#F5F0E8] border border-[#DED7CB] hover:border-[#221D19] eyantra-mono text-[10px] font-bold tracking-wider uppercase transition"
+          <button
+            type="button"
+            onClick={() => {
+              setAuthErrorCode(undefined);
+              setPortalOpen(true);
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border eyantra-mono text-[10px] font-bold tracking-wider uppercase transition cursor-pointer ${
+              student
+                ? 'bg-[#F0FDFA] hover:bg-[#0D9488] text-[#0D9488] hover:text-white border-[#99F6E4]'
+                : 'bg-[#FAF7F2] hover:bg-[#221D19] text-[#57534E] hover:text-[#F5F0E8] border-[#DED7CB] hover:border-[#221D19]'
+            }`}
           >
-            <Lock className="w-3 h-3 text-[#F26419]" aria-hidden="true" />
-            <span>Admin</span>
-          </Link>
+            {student ? (
+              <>
+                <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {student.roll} · &apos;{student.batch}
+                </span>
+              </>
+            ) : (
+              <>
+                <LogIn className="w-3 h-3 text-[#F26419]" aria-hidden="true" />
+                <span>Student Sign In</span>
+              </>
+            )}
+          </button>
           <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full bg-[#221D19] text-[#F5F0E8] eyantra-mono text-[10px] font-semibold tracking-wider">
             EST. 2001 // LAB v2
           </span>
@@ -452,6 +523,18 @@ export function GatewayWorkspace() {
           </div>
         )}
       </div>
+
+      <StudentPortalModal
+        key={student?.id ?? 'guest'}
+        open={portalOpen}
+        onClose={() => setPortalOpen(false)}
+        student={student}
+        oauthConfigured={oauthConfigured}
+        mongoConfigured={mongoConfigured}
+        authErrorCode={authErrorCode}
+        attemptedEmail={attemptedEmail}
+        onStudentUpdated={setStudent}
+      />
     </div>
   );
 }

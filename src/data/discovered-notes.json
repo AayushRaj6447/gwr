@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T13:40:21.085Z",
+  "generatedAt": "2026-12-11T15:39:05.936Z",
   "files": [
     {
       "moduleKey": "control-systems",
@@ -10,6 +10,11 @@
       "moduleKey": "processor-power",
       "fileName": "PPA (PROCESSOR & POWER ARCH) 1.pdf",
       "sizeBytes": 46252025
+    },
+    {
+      "moduleKey": "processor-power",
+      "fileName": "PPA 2.pdf",
+      "sizeBytes": 20703278
     }
   ]
 }
