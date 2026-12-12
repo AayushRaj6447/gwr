@@ -1449,6 +1449,18 @@ export async function listAuditLogs(limit = 200): Promise<AuditLogEntry[]> {
   }));
 }
 
+export async function clearAuditLogs(olderThanDays?: number): Promise<{ deletedCount: number }> {
+  if (!isMongoConfigured()) return { deletedCount: 0 };
+  const db = await getClubDb();
+  if (typeof olderThanDays === 'number' && olderThanDays > 0) {
+    const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
+    const res = await db.collection('audit_logs').deleteMany({ createdAt: { $lt: cutoff } });
+    return { deletedCount: res.deletedCount ?? 0 };
+  }
+  const res = await db.collection('audit_logs').deleteMany({});
+  return { deletedCount: res.deletedCount ?? 0 };
+}
+
 export async function getAtlasStorageStats(): Promise<AtlasStorageStats | null> {
   if (!isMongoConfigured()) return null;
   try {

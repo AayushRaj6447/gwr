@@ -385,6 +385,9 @@ export function AdminDashboard({
   const [auditRoleFilter, setAuditRoleFilter] = useState<'all' | 'superadmin' | 'coadmin'>('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [loadingAudit, setLoadingAudit] = useState(false);
+  const [clearingAudit, setClearingAudit] = useState(false);
+  const [confirmClearAudit, setConfirmClearAudit] = useState(false);
+  const [auditMsg, setAuditMsg] = useState<string | null>(null);
 
   const hasUnsavedChanges = useMemo(
     () => JSON.stringify(drafts) !== baselineJson,
@@ -680,14 +683,47 @@ export function AdminDashboard({
 
   const handleRefreshAuditLogs = async () => {
     setLoadingAudit(true);
+    setAuditMsg(null);
     try {
       const res = await fetch('/api/admin/audit', { cache: 'no-store' });
-      const data = (await res.json()) as { logs?: AuditLogEntry[] };
+      const data = (await res.json()) as {
+        logs?: AuditLogEntry[];
+        storageStats?: AtlasStorageStats | null;
+      };
       if (res.ok && Array.isArray(data.logs)) {
         setAuditLogs(data.logs);
+        if (data.storageStats !== undefined) setStorageStats(data.storageStats);
       }
     } finally {
       setLoadingAudit(false);
+    }
+  };
+
+  const handleClearAuditLogs = async (olderThanDays?: number) => {
+    setClearingAudit(true);
+    setAuditMsg(null);
+    try {
+      const query = olderThanDays ? `?olderThanDays=${olderThanDays}` : '';
+      const res = await fetch(`/api/admin/audit${query}`, { method: 'DELETE' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        deletedCount?: number;
+        logs?: AuditLogEntry[];
+        storageStats?: AtlasStorageStats | null;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setAuditMsg(data.error || 'Could not clear logs.');
+        return;
+      }
+      setAuditLogs(data.logs ?? []);
+      if (data.storageStats !== undefined) setStorageStats(data.storageStats);
+      setConfirmClearAudit(false);
+      setAuditMsg(
+        `Cleared ${data.deletedCount ?? 0} log entry${data.deletedCount === 1 ? '' : ' entries'} from MongoDB Atlas.`
+      );
+    } finally {
+      setClearingAudit(false);
     }
   };
 
@@ -3398,16 +3434,72 @@ export function AdminDashboard({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleRefreshAuditLogs()}
-                  disabled={loadingAudit || !mongoConfigured}
-                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingAudit ? 'animate-spin' : ''}`} />
-                  <span>Refresh Log</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshAuditLogs()}
+                    disabled={loadingAudit || clearingAudit || !mongoConfigured}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingAudit ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+
+                  {auditLogs.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={clearingAudit || !mongoConfigured}
+                        onClick={() => void handleClearAuditLogs(7)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#FFF3EB] text-[#57534E] hover:text-[#F26419] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        <span>Prune &gt;7d</span>
+                      </button>
+
+                      {confirmClearAudit ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={clearingAudit || !mongoConfigured}
+                            onClick={() => void handleClearAuditLogs()}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#E53935] hover:bg-[#DC2626] text-white eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{clearingAudit ? 'Clearing...' : 'Confirm Clear All'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearAudit(false)}
+                            className="px-2.5 py-2 rounded-xl bg-white border border-[#DED7CB] eyantra-mono text-xs font-bold text-[#57534E] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={clearingAudit || !mongoConfigured}
+                          onClick={() => setConfirmClearAudit(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-[#FEE2E2] text-[#E53935] border border-[#FECACA] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Clear Logs</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
+
+              {auditMsg && (
+                <div
+                  role="status"
+                  className="rounded-xl p-3 text-xs flex items-center gap-2 bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                  <span>{auditMsg}</span>
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
