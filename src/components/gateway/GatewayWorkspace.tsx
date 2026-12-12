@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -151,6 +151,61 @@ function getPageTitle(section: WorkspaceSection, route: WorkspaceRoute): string 
   return `${mod.title} — Simulation | Gateway to Robotics 2`;
 }
 
+const VALID_SECTIONS = new Set<WorkspaceSection>([
+  'dashboard',
+  'gateway',
+  'profile',
+  'tasks',
+  'forum',
+]);
+
+const VALID_MODULES = new Set<ModuleFolderId>([
+  'kinematics',
+  'control-systems',
+  'processor-power',
+  'image-processing',
+]);
+
+function sameRoute(a: WorkspaceRoute, b: WorkspaceRoute): boolean {
+  if (a.view !== b.view) return false;
+  if (a.view === 'root' && b.view === 'root') return true;
+  if (a.view !== 'root' && b.view !== 'root') return a.module === b.module;
+  return false;
+}
+
+function buildNavHash(section: WorkspaceSection, route: WorkspaceRoute): string {
+  if (section !== 'gateway') return `#${section}`;
+  if (route.view === 'root') return '#gateway';
+  if (route.view === 'module') return `#gateway/${route.module}`;
+  return `#gateway/${route.module}/${route.view}`;
+}
+
+function parseNavHash(hash: string): { section: WorkspaceSection; route: WorkspaceRoute } | null {
+  const clean = hash.replace(/^#\/?/, '').trim();
+  if (!clean) return null;
+  const parts = clean.split('/').filter(Boolean);
+  const head = parts[0] as WorkspaceSection | undefined;
+  if (!head || !VALID_SECTIONS.has(head)) return null;
+  if (head !== 'gateway') {
+    return { section: head, route: { view: 'root' } };
+  }
+  const mod = parts[1] as ModuleFolderId | undefined;
+  if (!mod || !VALID_MODULES.has(mod)) {
+    return { section: 'gateway', route: { view: 'root' } };
+  }
+  const sub = parts[2];
+  if (sub === 'notes' || sub === 'simulation') {
+    return { section: 'gateway', route: { view: sub, module: mod } };
+  }
+  return { section: 'gateway', route: { view: 'module', module: mod } };
+}
+
+interface WorkspaceHistoryState {
+  __gwrNav?: boolean;
+  section?: WorkspaceSection;
+  route?: WorkspaceRoute;
+}
+
 function formatAuthError(code?: string, attemptedEmail?: string): string | undefined {
   if (!code) return undefined;
   const emailHint = attemptedEmail ? ` (${attemptedEmail})` : '';
@@ -186,6 +241,87 @@ export function GatewayWorkspace() {
   const [authErrorCode, setAuthErrorCode] = useState<string | undefined>(undefined);
   const [attemptedEmail, setAttemptedEmail] = useState<string | undefined>(undefined);
   const [forumInitialTaskId, setForumInitialTaskId] = useState<string | null>(null);
+  const activeSectionRef = useRef<WorkspaceSection>('dashboard');
+  const routeRef = useRef<WorkspaceRoute>({ view: 'root' });
+
+  const applyWorkspaceState = useCallback(
+    (
+      nextSection: WorkspaceSection,
+      nextRoute: WorkspaceRoute,
+      direction: 'forward' | 'backward' = 'forward'
+    ) => {
+      const routeChanged = !sameRoute(routeRef.current, nextRoute);
+      activeSectionRef.current = nextSection;
+      routeRef.current = nextRoute;
+
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const docWithVT = document as Document & {
+        startViewTransition?: (opts: { update: () => void; types?: string[] }) => unknown;
+      };
+
+      if (routeChanged && !reduceMotion && typeof docWithVT.startViewTransition === 'function') {
+        try {
+          docWithVT.startViewTransition({
+            update: () => {
+              flushSync(() => {
+                setActiveSection(nextSection);
+                setRoute(nextRoute);
+              });
+            },
+            types: [direction],
+          });
+          return;
+        } catch {
+          // Fallback to direct state update
+        }
+      }
+
+      setActiveSection(nextSection);
+      setRoute(nextRoute);
+    },
+    []
+  );
+
+  const commitNavigation = useCallback(
+    (
+      nextSection: WorkspaceSection,
+      nextRoute: WorkspaceRoute,
+      direction: 'forward' | 'backward' = 'forward'
+    ) => {
+      if (nextSection === activeSectionRef.current && sameRoute(routeRef.current, nextRoute)) {
+        return;
+      }
+      applyWorkspaceState(nextSection, nextRoute, direction);
+      if (typeof window !== 'undefined') {
+        const state: WorkspaceHistoryState = {
+          __gwrNav: true,
+          section: nextSection,
+          route: nextRoute,
+        };
+        window.history.pushState(state, '', buildNavHash(nextSection, nextRoute));
+      }
+    },
+    [applyWorkspaceState]
+  );
+
+  const navigateSection = useCallback(
+    (nextSection: WorkspaceSection) => {
+      const nextRoute: WorkspaceRoute =
+        nextSection === 'gateway' ? { view: 'root' } : routeRef.current;
+      commitNavigation(nextSection, nextRoute, 'forward');
+    },
+    [commitNavigation]
+  );
+
+  const navigateTo = useCallback(
+    (nextRoute: WorkspaceRoute, direction: 'forward' | 'backward' = 'forward') => {
+      commitNavigation('gateway', nextRoute, direction);
+    },
+    [commitNavigation]
+  );
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -193,10 +329,53 @@ export function GatewayWorkspace() {
     const attempted = params.get('attempted') ?? undefined;
     const welcome = params.get('welcome');
     const tabParam = params.get('tab');
+    const hashParsed = parseNavHash(window.location.hash);
 
-    if (err || welcome || tabParam) {
-      window.history.replaceState({}, '', window.location.pathname);
+    let initialSection: WorkspaceSection = hashParsed?.section ?? 'dashboard';
+    let initialRoute: WorkspaceRoute = hashParsed?.route ?? { view: 'root' };
+
+    if (err || welcome === '1' || tabParam === 'profile') {
+      initialSection = 'profile';
+      initialRoute = { view: 'root' };
+    } else if (tabParam === 'tasks') {
+      initialSection = 'tasks';
+      initialRoute = { view: 'root' };
+    } else if (tabParam === 'forum' || tabParam === 'chat') {
+      initialSection = 'forum';
+      initialRoute = { view: 'root' };
+    } else if (tabParam === 'gateway') {
+      initialSection = 'gateway';
+      initialRoute = { view: 'root' };
     }
+
+    const basePath = `${window.location.pathname}${buildNavHash(initialSection, initialRoute)}`;
+    const initState: WorkspaceHistoryState = {
+      __gwrNav: true,
+      section: initialSection,
+      route: initialRoute,
+    };
+    window.history.replaceState(initState, '', basePath);
+
+    if (err || welcome || tabParam || hashParsed) {
+      Promise.resolve().then(() => {
+        if (err || welcome || tabParam) setShowIntro(false);
+        applyWorkspaceState(initialSection, initialRoute, 'forward');
+      });
+    }
+
+    const onPopState = (e: PopStateEvent) => {
+      const st = e.state as WorkspaceHistoryState | null;
+      if (st?.__gwrNav && st.section && VALID_SECTIONS.has(st.section)) {
+        applyWorkspaceState(st.section, st.route ?? { view: 'root' }, 'backward');
+        return;
+      }
+      const fallback = parseNavHash(window.location.hash) ?? {
+        section: 'dashboard' as WorkspaceSection,
+        route: { view: 'root' } as WorkspaceRoute,
+      };
+      applyWorkspaceState(fallback.section, fallback.route, 'backward');
+    };
+    window.addEventListener('popstate', onPopState);
 
     fetch('/api/auth/me', { cache: 'no-store' })
       .then(async (res) => {
@@ -214,19 +393,6 @@ export function GatewayWorkspace() {
           setShowIntro(false);
           setAuthErrorCode(err);
           setAttemptedEmail(attempted);
-          setActiveSection('profile');
-        } else if (welcome === '1' || tabParam === 'profile') {
-          setShowIntro(false);
-          setActiveSection('profile');
-        } else if (tabParam === 'tasks') {
-          setShowIntro(false);
-          setActiveSection('tasks');
-        } else if (tabParam === 'forum' || tabParam === 'chat') {
-          setShowIntro(false);
-          setActiveSection('forum');
-        } else if (tabParam === 'gateway') {
-          setShowIntro(false);
-          setActiveSection('gateway');
         }
         if (!data) return;
         setStudent(data.student ?? null);
@@ -240,41 +406,13 @@ export function GatewayWorkspace() {
           setShowIntro(false);
           setAuthErrorCode(err);
           setAttemptedEmail(attempted);
-          setActiveSection('profile');
         }
       });
-  }, []);
 
-  const navigateTo = useCallback(
-    (nextRoute: WorkspaceRoute, direction: 'forward' | 'backward' = 'forward') => {
-      const reduceMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-      const docWithVT = document as Document & {
-        startViewTransition?: (opts: { update: () => void; types?: string[] }) => unknown;
-      };
-
-      if (!reduceMotion && typeof docWithVT.startViewTransition === 'function') {
-        try {
-          docWithVT.startViewTransition({
-            update: () => {
-              flushSync(() => {
-                setRoute(nextRoute);
-              });
-            },
-            types: [direction],
-          });
-          return;
-        } catch {
-          // Fallback to direct state update
-        }
-      }
-
-      setRoute(nextRoute);
-    },
-    []
-  );
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [applyWorkspaceState]);
 
   useEffect(() => {
     document.title = getPageTitle(activeSection, route);
@@ -404,7 +542,7 @@ export function GatewayWorkspace() {
             type="button"
             onClick={() => {
               setAuthErrorCode(undefined);
-              setActiveSection('profile');
+              navigateSection('profile');
             }}
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border eyantra-mono text-[9.5px] font-bold tracking-wider uppercase transition cursor-pointer ${
               student
@@ -478,7 +616,7 @@ export function GatewayWorkspace() {
                     if (tab.id === 'forum') {
                       setForumInitialTaskId(null);
                     }
-                    setActiveSection(tab.id);
+                    navigateSection(tab.id);
                   }}
                   className={`w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-left transition cursor-pointer relative ${
                     isActive
@@ -518,7 +656,7 @@ export function GatewayWorkspace() {
           <div className="p-1.5 border-t border-[#EFEAE1]">
             <button
               type="button"
-              onClick={() => setActiveSection('profile')}
+              onClick={() => navigateSection('profile')}
               title={student ? `${student.name} (${student.roll})` : 'Sign in with BIT Mesra Google'}
               className="w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] transition cursor-pointer text-left"
             >
@@ -564,7 +702,7 @@ export function GatewayWorkspace() {
               team={team}
               oauthConfigured={oauthConfigured}
               mongoConfigured={mongoConfigured}
-              onNavigateSection={(sec) => setActiveSection(sec)}
+              onNavigateSection={(sec) => navigateSection(sec)}
             />
           )}
           {activeSection === 'profile' && (
@@ -587,9 +725,9 @@ export function GatewayWorkspace() {
               team={team}
               onAskDoubtForTask={(taskId) => {
                 setForumInitialTaskId(taskId);
-                setActiveSection('forum');
+                navigateSection('forum');
               }}
-              onGoToProfile={() => setActiveSection('profile')}
+              onGoToProfile={() => navigateSection('profile')}
             />
           )}
 
@@ -812,7 +950,7 @@ export function GatewayWorkspace() {
               type="button"
               onClick={() => {
                 if (tab.id === 'forum') setForumInitialTaskId(null);
-                setActiveSection(tab.id);
+                navigateSection(tab.id);
               }}
               className={`py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition ${
                 isActive ? 'text-[#F26419] bg-[#FFF3EB]' : 'text-[#57534E]'

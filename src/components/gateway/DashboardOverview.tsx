@@ -96,7 +96,7 @@ export function DashboardOverview({
                   </>
                 ) : (
                   <>
-                    Welcome to <span className="text-[#F26419]">ROBOLUTION</span> Lab
+                    Welcome to <span className="text-[#F26419]">ROBOLUTION</span> Workspace
                   </>
                 )}
               </h1>
