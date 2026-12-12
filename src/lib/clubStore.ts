@@ -14,6 +14,7 @@ import {
   type ClubTeam,
   type ClubTeamMember,
   type StudentProfile,
+  type SubmissionFormat,
   type SubmissionStatus,
   type TaskMode,
   type CoAdminAccount,
@@ -39,6 +40,62 @@ function sanitizeHttpUrl(raw: unknown, maxLen = 300): string {
     // Reject invalid URLs
   }
   return '';
+}
+
+function sanitizeCategory(raw: unknown, fallback = 'General'): string {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.trim().replace(/\s+/g, ' ').slice(0, 60);
+  return clean || fallback;
+}
+
+function sanitizeSubmissionFormat(raw: unknown): SubmissionFormat {
+  if (raw === 'link' || raw === 'text' || raw === 'file' || raw === 'any') return raw;
+  return 'any';
+}
+
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/json',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/octet-stream',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+
+function sanitizeSubmissionAttachment(
+  nameRaw: unknown,
+  dataUrlRaw: unknown
+): { name: string; mime: string; dataUrl: string } | null {
+  if (typeof dataUrlRaw !== 'string' || !dataUrlRaw.trim()) return null;
+  const trimmed = dataUrlRaw.trim();
+  if (trimmed.length > 620_000) {
+    throw new Error(
+      'Uploaded file is too large (max ~450 KB direct upload). For larger files, paste a Drive or GitHub link.'
+    );
+  }
+  const match = /^data:([a-z0-9.+\-\/]+);base64,([A-Za-z0-9+/=]+)$/i.exec(trimmed);
+  if (!match) {
+    throw new Error('Invalid file encoding.');
+  }
+  const rawMime = match[1].toLowerCase();
+  if (rawMime === 'text/html' || rawMime === 'image/svg+xml' || rawMime.includes('javascript')) {
+    throw new Error('This file type is not allowed for security reasons.');
+  }
+  const mime = ALLOWED_ATTACHMENT_MIMES.has(rawMime) ? rawMime : 'application/octet-stream';
+  const cleanName =
+    (typeof nameRaw === 'string' ? nameRaw : 'attachment')
+      .replace(/[^a-zA-Z0-9._\-\s]/g, '_')
+      .trim()
+      .slice(0, 100) || 'attachment';
+  return {
+    name: cleanName,
+    mime,
+    dataUrl: `data:${mime};base64,${match[2]}`,
+  };
 }
 
 function sanitizeAvatarUrl(raw: unknown): string | null {
@@ -71,7 +128,7 @@ function serializeStudent(doc: WithId<Document>): StudentProfile {
     avatarUrl,
     googleAvatarUrl,
     branch: String(doc.branch ?? ''),
-    clubTrack: isNotesModuleKey(doc.clubTrack) ? doc.clubTrack : 'control-systems',
+    clubTrack: sanitizeCategory(doc.clubTrack, 'General'),
     githubUrl: String(doc.githubUrl ?? ''),
     linkedinUrl: String(doc.linkedinUrl ?? ''),
     phone: String(doc.phone ?? ''),
@@ -89,8 +146,9 @@ function serializeAssignment(doc: WithId<Document>): ClubAssignment {
   return {
     id: doc._id.toString(),
     title: String(doc.title ?? ''),
-    moduleKey: isNotesModuleKey(doc.moduleKey) ? doc.moduleKey : 'control-systems',
+    moduleKey: sanitizeCategory(doc.moduleKey, 'General'),
     taskMode,
+    submissionFormat: sanitizeSubmissionFormat(doc.submissionFormat),
     description: String(doc.description ?? ''),
     dueDate: String(doc.dueDate ?? ''),
     maxMarks: typeof doc.maxMarks === 'number' ? doc.maxMarks : 100,
@@ -117,6 +175,9 @@ function serializeSubmission(doc: WithId<Document>): AssignmentSubmission {
     studentBatch: String(doc.studentBatch ?? ''),
     submissionUrl: String(doc.submissionUrl ?? ''),
     notes: String(doc.notes ?? ''),
+    attachmentName: String(doc.attachmentName ?? ''),
+    attachmentType: String(doc.attachmentType ?? ''),
+    attachmentDataUrl: String(doc.attachmentDataUrl ?? ''),
     status,
     score: typeof doc.score === 'number' ? doc.score : null,
     feedback: String(doc.feedback ?? ''),
@@ -338,7 +399,7 @@ export async function upsertStudentFromGoogle(params: {
       googleAvatarUrl: params.avatarUrl,
       googleSub: params.googleSub,
       branch: '',
-      clubTrack: 'control-systems' as NotesModuleKey,
+      clubTrack: 'General',
       githubUrl: '',
       linkedinUrl: '',
       phone: '',
@@ -403,8 +464,8 @@ export async function updateStudentProfile(
       patch.branch = upper;
     }
   }
-  if (isNotesModuleKey(raw.clubTrack)) {
-    patch.clubTrack = raw.clubTrack;
+  if (typeof raw.clubTrack === 'string' && raw.clubTrack.trim()) {
+    patch.clubTrack = sanitizeCategory(raw.clubTrack);
   }
   if ('githubUrl' in raw) {
     patch.githubUrl = sanitizeHttpUrl(raw.githubUrl);
@@ -514,7 +575,7 @@ async function hydrateTeams(teamDocs: WithId<Document>[]): Promise<ClubTeam[]> {
       id: doc._id.toString(),
       name: String(doc.name ?? ''),
       joinCode: String(doc.joinCode ?? ''),
-      track: isNotesModuleKey(doc.track) ? doc.track : 'control-systems',
+      track: sanitizeCategory(doc.track, 'General'),
       leaderEmail: String(doc.leaderEmail ?? ''),
       memberEmails,
       members,
@@ -553,7 +614,7 @@ function generateTeamJoinCode(): string {
 
 export async function createTeamForStudent(params: {
   name: string;
-  track: NotesModuleKey;
+  track: string;
   student: StudentProfile;
 }): Promise<ClubTeam> {
   const settings = await getClubSettings();
@@ -582,7 +643,7 @@ export async function createTeamForStudent(params: {
   const doc = {
     name: cleanName,
     joinCode,
-    track: params.track,
+    track: sanitizeCategory(params.track, 'General'),
     leaderEmail: params.student.email,
     memberEmails: [params.student.email],
     createdAt: now,
@@ -688,7 +749,7 @@ export async function removeMemberFromTeam(teamId: string, email: string): Promi
 export async function adminCreateOrUpdateTeam(raw: {
   id?: string;
   name?: string;
-  track?: NotesModuleKey;
+  track?: string;
   addEmail?: string;
   removeEmail?: string;
 }): Promise<ClubTeam | null> {
@@ -708,7 +769,7 @@ export async function adminCreateOrUpdateTeam(raw: {
     const doc = {
       name: cleanName,
       joinCode: generateTeamJoinCode(),
-      track: raw.track ?? 'control-systems',
+      track: sanitizeCategory(raw.track, 'General'),
       leaderEmail: firstEmail ?? '',
       memberEmails: firstEmail ? [firstEmail] : [],
       createdAt: now,
@@ -735,8 +796,8 @@ export async function adminCreateOrUpdateTeam(raw: {
   if (typeof raw.name === 'string' && raw.name.trim().length >= 2) {
     patch.name = raw.name.trim().slice(0, 60);
   }
-  if (raw.track && isNotesModuleKey(raw.track)) {
-    patch.track = raw.track;
+  if (typeof raw.track === 'string' && raw.track.trim()) {
+    patch.track = sanitizeCategory(raw.track);
   }
 
   if (raw.addEmail) {
@@ -803,10 +864,9 @@ export async function createAssignment(raw: Record<string, unknown>): Promise<Cl
   if (!title) {
     throw new Error('Task title is required.');
   }
-  const moduleKey: NotesModuleKey = isNotesModuleKey(raw.moduleKey)
-    ? raw.moduleKey
-    : 'control-systems';
+  const moduleKey = sanitizeCategory(raw.moduleKey, 'General');
   const taskMode: TaskMode = raw.taskMode === 'team' ? 'team' : 'individual';
+  const submissionFormat = sanitizeSubmissionFormat(raw.submissionFormat);
   const description =
     typeof raw.description === 'string' ? raw.description.trim().slice(0, 2000) : '';
   const dueDate = typeof raw.dueDate === 'string' ? raw.dueDate.trim().slice(0, 40) : '';
@@ -824,6 +884,7 @@ export async function createAssignment(raw: Record<string, unknown>): Promise<Cl
     title,
     moduleKey,
     taskMode,
+    submissionFormat,
     description,
     dueDate,
     maxMarks,
@@ -846,11 +907,14 @@ export async function updateAssignment(
   if (typeof raw.title === 'string' && raw.title.trim()) {
     patch.title = raw.title.trim().slice(0, 140);
   }
-  if (isNotesModuleKey(raw.moduleKey)) {
-    patch.moduleKey = raw.moduleKey;
+  if (typeof raw.moduleKey === 'string' && raw.moduleKey.trim()) {
+    patch.moduleKey = sanitizeCategory(raw.moduleKey);
   }
   if (raw.taskMode === 'team' || raw.taskMode === 'individual') {
     patch.taskMode = raw.taskMode;
+  }
+  if (raw.submissionFormat !== undefined) {
+    patch.submissionFormat = sanitizeSubmissionFormat(raw.submissionFormat);
   }
   if (typeof raw.description === 'string') {
     patch.description = raw.description.trim().slice(0, 2000);
@@ -920,13 +984,12 @@ export async function upsertSubmission(params: {
   student: StudentProfile;
   submissionUrl: string;
   notes: string;
+  attachmentName?: string;
+  attachmentDataUrl?: string;
+  clearAttachment?: boolean;
 }): Promise<AssignmentSubmission> {
   if (!ObjectId.isValid(params.assignmentId)) {
     throw new Error('Invalid task ID.');
-  }
-  const safeUrl = sanitizeHttpUrl(params.submissionUrl, 500);
-  if (!safeUrl) {
-    throw new Error('Enter a valid http(s) link (GitHub repo, Google Drive, or demo link).');
   }
 
   const db = await getClubDb();
@@ -936,6 +999,17 @@ export async function upsertSubmission(params: {
   if (!assignment) {
     throw new Error('Task not found or not currently published.');
   }
+
+  const format = sanitizeSubmissionFormat(assignment.submissionFormat);
+  const rawUrl = params.submissionUrl.trim();
+  const safeUrl = rawUrl ? sanitizeHttpUrl(rawUrl, 500) : '';
+  if (rawUrl && !safeUrl) {
+    throw new Error('Submission link must be a valid http(s) URL.');
+  }
+  const safeNotes = params.notes.trim().slice(0, 4000);
+  const newAttachment = params.clearAttachment
+    ? { name: '', mime: '', dataUrl: '' }
+    : sanitizeSubmissionAttachment(params.attachmentName, params.attachmentDataUrl);
 
   let teamId: string | null = null;
   let teamName = '';
@@ -951,13 +1025,36 @@ export async function upsertSubmission(params: {
     teamName = team.name;
   }
 
-  const now = new Date();
-  const safeNotes = params.notes.trim().slice(0, 1000);
-
   const filter =
     assignment.taskMode === 'team' && teamId
       ? { assignmentId: params.assignmentId, teamId }
       : { assignmentId: params.assignmentId, studentEmail: params.student.email };
+
+  const existing = await db.collection('submissions').findOne(filter);
+  const finalAttachmentName = newAttachment
+    ? newAttachment.name
+    : String(existing?.attachmentName ?? '');
+  const finalAttachmentType = newAttachment
+    ? newAttachment.mime
+    : String(existing?.attachmentType ?? '');
+  const finalAttachmentDataUrl = newAttachment
+    ? newAttachment.dataUrl
+    : String(existing?.attachmentDataUrl ?? '');
+
+  if (format === 'link' && !safeUrl) {
+    throw new Error('This task requires a valid http(s) Link / URL.');
+  }
+  if (format === 'text' && safeNotes.length < 2) {
+    throw new Error('This task requires a written Text Answer / Notes.');
+  }
+  if (format === 'file' && !finalAttachmentDataUrl) {
+    throw new Error('This task requires uploading a file attachment (<= 450 KB).');
+  }
+  if (format === 'any' && !safeUrl && !safeNotes && !finalAttachmentDataUrl) {
+    throw new Error('Provide a link, written text/code, or attach a file to submit.');
+  }
+
+  const now = new Date();
 
   await db.collection('submissions').updateOne(
     filter,
@@ -971,6 +1068,9 @@ export async function upsertSubmission(params: {
         studentBatch: params.student.batch,
         submissionUrl: safeUrl,
         notes: safeNotes,
+        attachmentName: finalAttachmentName,
+        attachmentType: finalAttachmentType,
+        attachmentDataUrl: finalAttachmentDataUrl,
         status: 'submitted' as SubmissionStatus,
         submittedAt: now,
       },
@@ -1406,7 +1506,7 @@ export async function getAdminProfile(session: {
     avatarUrl: '',
     googleAvatarUrl: '',
     branch: '',
-    clubTrack: 'control-systems',
+    clubTrack: 'General',
     githubUrl: '',
     linkedinUrl: '',
     phone: '',
@@ -1438,7 +1538,7 @@ export async function getAdminProfile(session: {
     avatarUrl: String(doc?.avatarUrl ?? coAdminDoc?.avatarUrl ?? fallback.avatarUrl),
     googleAvatarUrl,
     branch: String(doc?.branch ?? ''),
-    clubTrack: isNotesModuleKey(doc?.clubTrack) ? doc.clubTrack : 'control-systems',
+    clubTrack: sanitizeCategory(doc?.clubTrack, 'General'),
     githubUrl: String(doc?.githubUrl ?? ''),
     linkedinUrl: String(doc?.linkedinUrl ?? ''),
     phone: String(doc?.phone ?? ''),
@@ -1477,8 +1577,8 @@ export async function updateAdminProfile(
       updates.branch = clean;
     }
   }
-  if (isNotesModuleKey(raw.clubTrack)) {
-    updates.clubTrack = raw.clubTrack;
+  if (typeof raw.clubTrack === 'string' && raw.clubTrack.trim()) {
+    updates.clubTrack = sanitizeCategory(raw.clubTrack);
   }
   if (raw.avatarUrl !== undefined) {
     const safeAvatar = sanitizeAvatarUrl(raw.avatarUrl);

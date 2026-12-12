@@ -9,7 +9,6 @@ import {
   removeMemberFromTeam,
 } from '@/lib/clubStore';
 import { isMongoConfigured } from '@/lib/mongodb';
-import { isNotesModuleKey } from '@/lib/notesTypes';
 import { getServerStudentSession } from '@/lib/studentAuth';
 
 export const dynamic = 'force-dynamic';
@@ -62,7 +61,10 @@ export async function POST(request: Request) {
   try {
     if (body.action === 'create') {
       const name = typeof body.name === 'string' ? body.name : '';
-      const track = isNotesModuleKey(body.track) ? body.track : student.clubTrack;
+      const track =
+        typeof body.track === 'string' && body.track.trim()
+          ? body.track.trim().slice(0, 60)
+          : student.clubTrack;
       const team = await createTeamForStudent({ name, track, student });
       return NextResponse.json({ ok: true, team }, { status: 201 });
     }

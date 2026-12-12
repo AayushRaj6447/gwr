@@ -12,8 +12,7 @@ import {
 } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
 import { compressAvatarFile, getTimeGreeting } from '@/lib/avatarUtils';
-import { BIT_MESRA_BRANCHES, type AdminProfile } from '@/lib/clubTypes';
-import { NOTES_MODULES, type NotesModuleKey } from '@/lib/notesTypes';
+import { BIT_MESRA_BRANCHES, SUGGESTED_CLUB_CATEGORIES, type AdminProfile } from '@/lib/clubTypes';
 
 interface AdminProfileViewProps {
   profile: AdminProfile;
@@ -34,7 +33,7 @@ export function AdminProfileView({
   const [showAvatarUrlInput, setShowAvatarUrlInput] = useState(false);
   const [customAvatarLink, setCustomAvatarLink] = useState('');
   const [branch, setBranch] = useState(profile.branch);
-  const [clubTrack, setClubTrack] = useState<NotesModuleKey>(profile.clubTrack);
+  const [clubTrack, setClubTrack] = useState<string>(profile.clubTrack);
   const [githubUrl, setGithubUrl] = useState(profile.githubUrl);
   const [linkedinUrl, setLinkedinUrl] = useState(profile.linkedinUrl);
   const [phone, setPhone] = useState(profile.phone);
@@ -307,20 +306,17 @@ export function AdminProfileView({
 
             <div className="flex flex-col gap-1">
               <label htmlFor="adm-track" className="text-xs font-bold">
-                Primary Mentorship Track
+                Primary Domain / Mentorship Area
               </label>
-              <select
+              <input
                 id="adm-track"
+                type="text"
+                list="admin-profile-categories"
                 value={clubTrack}
-                onChange={(e) => setClubTrack(e.target.value as NotesModuleKey)}
+                onChange={(e) => setClubTrack(e.target.value)}
+                placeholder="e.g. General, Control Systems, Mechanical..."
                 className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-              >
-                {NOTES_MODULES.map((m) => (
-                  <option key={m.key} value={m.key}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div className="flex flex-col gap-1">
@@ -392,6 +388,14 @@ export function AdminProfileView({
           </div>
         </form>
       </section>
+
+      <datalist id="admin-profile-categories">
+        {SUGGESTED_CLUB_CATEGORIES.map((c) => (
+          <option key={c.key} value={c.key}>
+            {c.label}
+          </option>
+        ))}
+      </datalist>
     </div>
   );
 }

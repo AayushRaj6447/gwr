@@ -2,6 +2,7 @@ import type { NotesModuleKey } from './notesTypes';
 
 export type SubmissionStatus = 'submitted' | 'reviewed' | 'needs_revision';
 export type TaskMode = 'individual' | 'team';
+export type SubmissionFormat = 'any' | 'link' | 'text' | 'file';
 export type ForumChannel =
   | 'general'
   | 'task-doubts'
@@ -21,7 +22,7 @@ export interface StudentProfile {
   avatarUrl: string;
   googleAvatarUrl: string;
   branch: string;
-  clubTrack: NotesModuleKey;
+  clubTrack: string;
   githubUrl: string;
   linkedinUrl: string;
   phone: string;
@@ -36,8 +37,9 @@ export interface StudentProfile {
 export interface ClubTask {
   id: string;
   title: string;
-  moduleKey: NotesModuleKey;
+  moduleKey: string;
   taskMode: TaskMode;
+  submissionFormat: SubmissionFormat;
   description: string;
   dueDate: string;
   maxMarks: number;
@@ -61,6 +63,9 @@ export interface TaskSubmission {
   studentBatch: string;
   submissionUrl: string;
   notes: string;
+  attachmentName: string;
+  attachmentType: string;
+  attachmentDataUrl: string;
   status: SubmissionStatus;
   score: number | null;
   feedback: string;
@@ -83,7 +88,7 @@ export interface ClubTeam {
   id: string;
   name: string;
   joinCode: string;
-  track: NotesModuleKey;
+  track: string;
   leaderEmail: string;
   memberEmails: string[];
   members: ClubTeamMember[];
@@ -134,7 +139,7 @@ export interface AdminProfile {
   avatarUrl: string;
   googleAvatarUrl: string;
   branch: string;
-  clubTrack: NotesModuleKey;
+  clubTrack: string;
   githubUrl: string;
   linkedinUrl: string;
   phone: string;
@@ -198,6 +203,27 @@ export interface AtlasStorageStats {
   totalUsedBytes: number;
   limitBytes: number;
   collectionsCount: number;
+}
+
+export const SUGGESTED_CLUB_CATEGORIES = [
+  { key: 'General', label: 'General' },
+  { key: 'kinematics', label: 'Kinematics' },
+  { key: 'control-systems', label: 'Control Systems' },
+  { key: 'processor-power', label: 'Processor and Power Architecture' },
+  { key: 'image-processing', label: 'Image Processing' },
+  { key: 'Mechanical & CAD', label: 'Mechanical & CAD' },
+  { key: 'Embedded & PCB', label: 'Embedded & PCB' },
+  { key: 'ROS 2 & Software', label: 'ROS 2 & Software' },
+  { key: 'Workshop & Ops', label: 'Workshop & Ops' },
+] as const;
+
+export function formatCategoryLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'General';
+  const match = SUGGESTED_CLUB_CATEGORIES.find(
+    (c) => c.key.toLowerCase() === trimmed.toLowerCase()
+  );
+  return match ? match.label : trimmed;
 }
 
 export const FORUM_CHANNELS: readonly { key: ForumChannel; label: string }[] = [

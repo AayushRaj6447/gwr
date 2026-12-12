@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Database,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -20,6 +21,7 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  Paperclip,
   Pencil,
   Plus,
   Presentation,
@@ -44,6 +46,8 @@ import { AdminProfileView } from './AdminProfileView';
 import type { AdminRole } from '@/lib/adminAuth';
 import {
   BIT_MESRA_BRANCHES,
+  formatCategoryLabel,
+  SUGGESTED_CLUB_CATEGORIES,
   type AdminProfile,
   type AllowedRollEntry,
   type AssignmentSubmission,
@@ -54,6 +58,7 @@ import {
   type ClubTeam,
   type CoAdminAccount,
   type StudentProfile,
+  type SubmissionFormat,
   type SubmissionStatus,
   type TaskMode,
 } from '@/lib/clubTypes';
@@ -331,8 +336,9 @@ export function AdminDashboard({
   const [editingAssignment, setEditingAssignment] = useState<ClubAssignment | null>(null);
   const [savingAssignmentEdit, setSavingAssignmentEdit] = useState(false);
   const [newTitle, setNewTitle] = useState('');
-  const [newModule, setNewModule] = useState<NotesModuleKey>('control-systems');
+  const [newModule, setNewModule] = useState<string>('General');
   const [newTaskMode, setNewTaskMode] = useState<TaskMode>('individual');
+  const [newSubmissionFormat, setNewSubmissionFormat] = useState<SubmissionFormat>('any');
   const [newDueDate, setNewDueDate] = useState('');
   const [newMaxMarks, setNewMaxMarks] = useState('100');
   const [newResourceUrl, setNewResourceUrl] = useState('');
@@ -358,7 +364,7 @@ export function AdminDashboard({
     null
   );
   const [newTeamName, setNewTeamName] = useState('');
-  const [newTeamTrack, setNewTeamTrack] = useState<NotesModuleKey>('kinematics');
+  const [newTeamTrack, setNewTeamTrack] = useState<string>('General');
   const [newTeamLeaderEmail, setNewTeamLeaderEmail] = useState('');
   const [addMemberInputs, setAddMemberInputs] = useState<Record<string, string>>({});
   const [savingTeam, setSavingTeam] = useState(false);
@@ -644,6 +650,7 @@ export function AdminDashboard({
           title: editingAssignment.title,
           moduleKey: editingAssignment.moduleKey,
           taskMode: editingAssignment.taskMode,
+          submissionFormat: editingAssignment.submissionFormat,
           dueDate: editingAssignment.dueDate,
           maxMarks: editingAssignment.maxMarks,
           resourceUrl: editingAssignment.resourceUrl,
@@ -713,6 +720,7 @@ export function AdminDashboard({
           title: newTitle.trim(),
           moduleKey: newModule,
           taskMode: newTaskMode,
+          submissionFormat: newSubmissionFormat,
           dueDate: newDueDate.trim(),
           maxMarks: Number(newMaxMarks) || 100,
           resourceUrl: newResourceUrl.trim(),
@@ -2229,23 +2237,20 @@ export function AdminDashboard({
                         </div>
 
                         <div className="flex flex-col gap-1">
-                          <label className="text-[11px] font-bold">Club Track</label>
-                          <select
+                          <label className="text-[11px] font-bold">Domain / Category</label>
+                          <input
+                            type="text"
+                            list="admin-club-categories"
                             value={editingStudent.clubTrack}
                             onChange={(e) =>
                               setEditingStudent({
                                 ...editingStudent,
-                                clubTrack: e.target.value as NotesModuleKey,
+                                clubTrack: e.target.value,
                               })
                             }
+                            placeholder="General or custom domain..."
                             className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs"
-                          >
-                            {NOTES_MODULES.map((m) => (
-                              <option key={m.key} value={m.key}>
-                                {m.label}
-                              </option>
-                            ))}
-                          </select>
+                          />
                         </div>
 
                         <div className="flex flex-col gap-1">
@@ -2374,8 +2379,7 @@ export function AdminDashboard({
                                   {st.branch || '—'}
                                 </span>
                                 <span className="block text-[11px] text-[#57534E]">
-                                  {NOTES_MODULES.find((m) => m.key === st.clubTrack)?.shortLabel ??
-                                    st.clubTrack}
+                                  {formatCategoryLabel(st.clubTrack)}
                                 </span>
                               </td>
                               <td className="py-2.5 pr-3 eyantra-mono text-[11px] font-bold text-[#57534E]">
@@ -2502,21 +2506,18 @@ export function AdminDashboard({
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor="asg-mod" className="text-xs font-bold">
-                      Module Track &amp; Task Mode
+                      Task Category (Type Anything or Pick) &amp; Mode
                     </label>
                     <div className="grid grid-cols-2 gap-2">
-                      <select
+                      <input
                         id="asg-mod"
+                        type="text"
+                        list="admin-club-categories"
                         value={newModule}
-                        onChange={(e) => setNewModule(e.target.value as NotesModuleKey)}
+                        onChange={(e) => setNewModule(e.target.value)}
+                        placeholder="e.g. General, PCB Design, ROS 2..."
                         className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                      >
-                        {NOTES_MODULES.map((m) => (
-                          <option key={m.key} value={m.key}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
+                      />
                       <select
                         aria-label="Task mode"
                         value={newTaskMode}
@@ -2531,15 +2532,28 @@ export function AdminDashboard({
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor="asg-due" className="text-xs font-bold">
-                      Due Date (optional)
+                      Submission Material &amp; Due Date
                     </label>
-                    <input
-                      id="asg-due"
-                      type="date"
-                      value={newDueDate}
-                      onChange={(e) => setNewDueDate(e.target.value)}
-                      className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
-                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        aria-label="Accepted submission material"
+                        value={newSubmissionFormat}
+                        onChange={(e) => setNewSubmissionFormat(e.target.value as SubmissionFormat)}
+                        className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
+                      >
+                        <option value="any">Submit: Any (Link, Text, or File)</option>
+                        <option value="link">Submit: Link / URL Only</option>
+                        <option value="text">Submit: Written Text / Code</option>
+                        <option value="file">Submit: File Upload (&lt;= 450 KB)</option>
+                      </select>
+                      <input
+                        id="asg-due"
+                        type="date"
+                        value={newDueDate}
+                        onChange={(e) => setNewDueDate(e.target.value)}
+                        className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -2612,8 +2626,7 @@ export function AdminDashboard({
                   <div className="space-y-4">
                     {assignments.map((asg) => {
                       const asgSubs = submissions.filter((s) => s.assignmentId === asg.id);
-                      const modLabel =
-                        NOTES_MODULES.find((m) => m.key === asg.moduleKey)?.label ?? asg.moduleKey;
+                      const modLabel = formatCategoryLabel(asg.moduleKey);
 
                       return (
                         <article
@@ -2634,6 +2647,15 @@ export function AdminDashboard({
                                   }`}
                                 >
                                   {asg.taskMode === 'team' ? 'Team Task' : 'Individual'}
+                                </span>
+                                <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-[#DED7CB] text-[#57534E] uppercase">
+                                  {asg.submissionFormat === 'link'
+                                    ? 'Link Only'
+                                    : asg.submissionFormat === 'text'
+                                      ? 'Text / Code'
+                                      : asg.submissionFormat === 'file'
+                                        ? 'File Upload'
+                                        : 'Any Format'}
                                 </span>
                                 <span className="eyantra-mono text-[10px] font-bold text-[#0D9488]">
                                   {asg.maxMarks} PTS
@@ -2718,22 +2740,19 @@ export function AdminDashboard({
                                   className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
                                 />
                                 <div className="grid grid-cols-2 gap-2">
-                                  <select
+                                  <input
+                                    type="text"
+                                    list="admin-club-categories"
                                     value={editingAssignment.moduleKey}
                                     onChange={(e) =>
                                       setEditingAssignment({
                                         ...editingAssignment,
-                                        moduleKey: e.target.value as NotesModuleKey,
+                                        moduleKey: e.target.value,
                                       })
                                     }
+                                    placeholder="Category (General, PCB...)"
                                     className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                                  >
-                                    {NOTES_MODULES.map((m) => (
-                                      <option key={m.key} value={m.key}>
-                                        {m.label}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  />
                                   <select
                                     value={editingAssignment.taskMode ?? 'individual'}
                                     onChange={(e) =>
@@ -2748,6 +2767,21 @@ export function AdminDashboard({
                                     <option value="team">Team Task</option>
                                   </select>
                                 </div>
+                                <select
+                                  value={editingAssignment.submissionFormat ?? 'any'}
+                                  onChange={(e) =>
+                                    setEditingAssignment({
+                                      ...editingAssignment,
+                                      submissionFormat: e.target.value as SubmissionFormat,
+                                    })
+                                  }
+                                  className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
+                                >
+                                  <option value="any">Submit: Any (Link, Text, or File)</option>
+                                  <option value="link">Submit: Link / URL Only</option>
+                                  <option value="text">Submit: Written Text / Code</option>
+                                  <option value="file">Submit: File Upload (&lt;= 450 KB)</option>
+                                </select>
                                 <input
                                   type="date"
                                   value={editingAssignment.dueDate}
@@ -2833,34 +2867,53 @@ export function AdminDashboard({
                                       key={sub.id}
                                       className="rounded-lg bg-white border border-[#DED7CB] p-3 space-y-2"
                                     >
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div>
-                                          <span className="text-xs font-bold text-[#1C1917]">
-                                            {sub.studentName}
-                                          </span>{' '}
-                                          <span className="eyantra-mono text-[11px] font-bold text-[#F26419]">
-                                            ({sub.studentRoll} · &apos;{sub.studentBatch})
-                                          </span>
-                                          {sub.teamName && (
-                                            <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-[#FFF3EB] border border-[#FED7AA] eyantra-mono text-[10px] font-bold text-[#F26419]">
-                                              Team: {sub.teamName}
+                                      <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div className="min-w-0 flex-1 space-y-1">
+                                          <div>
+                                            <span className="text-xs font-bold text-[#1C1917]">
+                                              {sub.studentName}
+                                            </span>{' '}
+                                            <span className="eyantra-mono text-[11px] font-bold text-[#F26419]">
+                                              ({sub.studentRoll} · &apos;{sub.studentBatch})
                                             </span>
-                                          )}
+                                            {sub.teamName && (
+                                              <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-[#FFF3EB] border border-[#FED7AA] eyantra-mono text-[10px] font-bold text-[#F26419]">
+                                                Team: {sub.teamName}
+                                              </span>
+                                            )}
+                                          </div>
                                           {sub.notes && (
-                                            <p className="text-[11px] text-[#57534E] mt-0.5">
-                                              Student note: {sub.notes}
-                                            </p>
+                                            <div className="rounded-lg bg-[#FAF7F2] border border-[#E7E1D6] px-2.5 py-2 text-[11px] text-[#1C1917] whitespace-pre-wrap break-words">
+                                              {sub.notes}
+                                            </div>
                                           )}
                                         </div>
-                                        <a
-                                          href={sub.submissionUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold transition"
-                                        >
-                                          <span>Open Submission</span>
-                                          <ExternalLink className="w-3 h-3" />
-                                        </a>
+                                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                          {sub.submissionUrl && (
+                                            <a
+                                              href={sub.submissionUrl}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold transition"
+                                            >
+                                              <span>Open Link</span>
+                                              <ExternalLink className="w-3 h-3" />
+                                            </a>
+                                          )}
+                                          {sub.attachmentDataUrl && (
+                                            <a
+                                              href={sub.attachmentDataUrl}
+                                              download={sub.attachmentName || 'submission-file'}
+                                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F0FDFA] hover:bg-[#0D9488] text-[#0D9488] hover:text-white border border-[#99F6E4] eyantra-mono text-[10px] font-bold transition"
+                                            >
+                                              <Paperclip className="w-3 h-3" />
+                                              <span className="max-w-[140px] truncate">
+                                                {sub.attachmentName || 'Attachment'}
+                                              </span>
+                                              <Download className="w-3 h-3" />
+                                            </a>
+                                          )}
+                                        </div>
                                       </div>
 
                                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
@@ -3083,17 +3136,14 @@ export function AdminDashboard({
                     placeholder="Team Name (e.g. MechBots Alpha)"
                     className="sm:col-span-4 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs font-semibold"
                   />
-                  <select
+                  <input
+                    type="text"
+                    list="admin-club-categories"
                     value={newTeamTrack}
-                    onChange={(e) => setNewTeamTrack(e.target.value as NotesModuleKey)}
+                    onChange={(e) => setNewTeamTrack(e.target.value)}
+                    placeholder="Category / Track (General, ROS 2...)"
                     className="sm:col-span-3 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
-                  >
-                    {NOTES_MODULES.map((m) => (
-                      <option key={m.key} value={m.key}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   <input
                     type="email"
                     required
@@ -3452,6 +3502,14 @@ export function AdminDashboard({
           </main>
         )}
       </div>
+
+      <datalist id="admin-club-categories">
+        {SUGGESTED_CLUB_CATEGORIES.map((c) => (
+          <option key={c.key} value={c.key}>
+            {c.label}
+          </option>
+        ))}
+      </datalist>
 
       {/* Compact In-Theme Mobile Bottom Navigation Bar */}
       <nav

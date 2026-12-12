@@ -75,9 +75,7 @@ export function StudentPortalModal({
   // Profile form state (initialized from student; modal is keyed by student.id)
   const [name, setName] = useState(student?.name ?? '');
   const [branch, setBranch] = useState(student?.branch ?? '');
-  const [clubTrack, setClubTrack] = useState<NotesModuleKey>(
-    student?.clubTrack ?? 'control-systems'
-  );
+  const [clubTrack, setClubTrack] = useState<string>(student?.clubTrack ?? 'General');
   const [githubUrl, setGithubUrl] = useState(student?.githubUrl ?? '');
   const [linkedinUrl, setLinkedinUrl] = useState(student?.linkedinUrl ?? '');
   const [phone, setPhone] = useState(student?.phone ?? '');
@@ -448,18 +446,13 @@ export function StudentPortalModal({
                       <label htmlFor="st-track" className="text-xs font-bold">
                         Primary ROBOLUTION Track
                       </label>
-                      <select
+                      <input
                         id="st-track"
+                        type="text"
                         value={clubTrack}
-                        onChange={(e) => setClubTrack(e.target.value as NotesModuleKey)}
+                        onChange={(e) => setClubTrack(e.target.value)}
                         className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                      >
-                        {NOTES_MODULES.map((m) => (
-                          <option key={m.key} value={m.key}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <div className="flex flex-col gap-1">

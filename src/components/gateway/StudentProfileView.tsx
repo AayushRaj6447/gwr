@@ -20,6 +20,8 @@ import {
 import { CornerBrackets } from './CornerBrackets';
 import {
   BIT_MESRA_BRANCHES,
+  formatCategoryLabel,
+  SUGGESTED_CLUB_CATEGORIES,
   type ClubSettings,
   type ClubTeam,
   type StudentProfile,
@@ -55,9 +57,7 @@ export function StudentProfileView({
   const [customAvatarLink, setCustomAvatarLink] = useState('');
   const [showAvatarUrlInput, setShowAvatarUrlInput] = useState(false);
   const [branch, setBranch] = useState(student?.branch ?? '');
-  const [clubTrack, setClubTrack] = useState<NotesModuleKey>(
-    student?.clubTrack ?? 'control-systems'
-  );
+  const [clubTrack, setClubTrack] = useState<string>(student?.clubTrack ?? 'General');
   const [githubUrl, setGithubUrl] = useState(student?.githubUrl ?? '');
   const [linkedinUrl, setLinkedinUrl] = useState(student?.linkedinUrl ?? '');
   const [phone, setPhone] = useState(student?.phone ?? '');
@@ -72,9 +72,7 @@ export function StudentProfileView({
 
   // Team state
   const [newTeamName, setNewTeamName] = useState('');
-  const [newTeamTrack, setNewTeamTrack] = useState<NotesModuleKey>(
-    student?.clubTrack ?? 'control-systems'
-  );
+  const [newTeamTrack, setNewTeamTrack] = useState<string>(student?.clubTrack ?? 'General');
   const [joinCode, setJoinCode] = useState('');
   const [teamBusy, setTeamBusy] = useState(false);
   const [teamMsg, setTeamMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -214,7 +212,7 @@ export function StudentProfileView({
   };
 
   const handleTeamAction = async (
-    payload: { action: 'create'; name: string; track: NotesModuleKey } | { action: 'join'; joinCode: string } | { action: 'leave' }
+    payload: { action: 'create'; name: string; track: string } | { action: 'join'; joinCode: string } | { action: 'leave' }
   ) => {
     setTeamBusy(true);
     setTeamMsg(null);
@@ -447,20 +445,17 @@ export function StudentProfileView({
 
                 <div className="flex flex-col gap-1">
                   <label htmlFor="prof-track" className="text-xs font-bold">
-                    Primary ROBOLUTION Track
+                    Domain / Club Focus
                   </label>
-                  <select
+                  <input
                     id="prof-track"
+                    type="text"
+                    list="cadet-club-categories"
                     value={clubTrack}
-                    onChange={(e) => setClubTrack(e.target.value as NotesModuleKey)}
+                    onChange={(e) => setClubTrack(e.target.value)}
+                    placeholder="e.g. General, Mechanical & CAD, ROS 2..."
                     className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                  >
-                    {NOTES_MODULES.map((m) => (
-                      <option key={m.key} value={m.key}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div className="flex flex-col gap-1">
@@ -608,8 +603,7 @@ export function StudentProfileView({
                     </button>
                   </div>
                   <div className="eyantra-mono text-[11px] text-[#A89F96]">
-                    Track:{' '}
-                    {NOTES_MODULES.find((m) => m.key === team.track)?.shortLabel ?? team.track}
+                    Track: {formatCategoryLabel(team.track)}
                   </div>
                 </div>
 
@@ -696,17 +690,14 @@ export function StudentProfileView({
                     placeholder="Team Name (e.g. Rover Squad Alpha)"
                     className="w-full min-h-[38px] px-3 rounded-xl bg-white border border-[#DED7CB] text-xs"
                   />
-                  <select
+                  <input
+                    type="text"
+                    list="cadet-club-categories"
                     value={newTeamTrack}
-                    onChange={(e) => setNewTeamTrack(e.target.value as NotesModuleKey)}
+                    onChange={(e) => setNewTeamTrack(e.target.value)}
+                    placeholder="Domain / Track (General, ROS 2...)"
                     className="w-full min-h-[38px] px-3 rounded-xl bg-white border border-[#DED7CB] text-xs"
-                  >
-                    {NOTES_MODULES.map((m) => (
-                      <option key={m.key} value={m.key}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   <button
                     type="button"
                     disabled={teamBusy || !newTeamName.trim()}
@@ -736,6 +727,14 @@ export function StudentProfileView({
           </section>
         </div>
       </div>
+
+      <datalist id="cadet-club-categories">
+        {SUGGESTED_CLUB_CATEGORIES.map((c) => (
+          <option key={c.key} value={c.key}>
+            {c.label}
+          </option>
+        ))}
+      </datalist>
     </div>
   );
 }

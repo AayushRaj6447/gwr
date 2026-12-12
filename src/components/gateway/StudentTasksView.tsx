@@ -5,21 +5,32 @@ import {
   Award,
   CheckCircle2,
   ClipboardList,
+  Download,
   ExternalLink,
   HelpCircle,
   Loader2,
   LogIn,
+  Paperclip,
   Send,
   Users,
+  X,
 } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
-import type {
-  AssignmentSubmission,
-  ClubAssignment,
-  ClubTeam,
-  StudentProfile,
+import {
+  formatCategoryLabel,
+  type AssignmentSubmission,
+  type ClubAssignment,
+  type ClubTeam,
+  type StudentProfile,
 } from '@/lib/clubTypes';
-import { NOTES_MODULES, type NotesModuleKey } from '@/lib/notesTypes';
+
+interface SubmissionDraft {
+  url: string;
+  notes: string;
+  attachmentName: string;
+  attachmentDataUrl: string;
+  clearAttachment?: boolean;
+}
 
 interface StudentTasksViewProps {
   student: StudentProfile | null;
@@ -40,8 +51,8 @@ export function StudentTasksView({
   const [submissions, setSubmissions] = useState<AssignmentSubmission[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [moduleFilter, setModuleFilter] = useState<'all' | NotesModuleKey>('all');
-  const [subDrafts, setSubDrafts] = useState<Record<string, { url: string; notes: string }>>({});
+  const [moduleFilter, setModuleFilter] = useState<string>('all');
+  const [subDrafts, setSubDrafts] = useState<Record<string, SubmissionDraft>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [taskMsg, setTaskMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
@@ -63,12 +74,15 @@ export function StudentTasksView({
         const subList = data.submissions ?? [];
         setTasks(asgList);
         setSubmissions(subList);
-        const drafts: Record<string, { url: string; notes: string }> = {};
+        const drafts: Record<string, SubmissionDraft> = {};
         for (const asg of asgList) {
           const existing = subList.find((s) => s.assignmentId === asg.id);
           drafts[asg.id] = {
             url: existing?.submissionUrl ?? '',
             notes: existing?.notes ?? '',
+            attachmentName: existing?.attachmentName ?? '',
+            attachmentDataUrl: existing?.attachmentDataUrl ?? '',
+            clearAttachment: false,
           };
         }
         setSubDrafts(drafts);
@@ -81,6 +95,11 @@ export function StudentTasksView({
       active = false;
     };
   }, [student]);
+
+  const categories = useMemo(
+    () => Array.from(new Set(tasks.map((t) => t.moduleKey).filter(Boolean))),
+    [tasks]
+  );
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -117,8 +136,48 @@ export function StudentTasksView({
     );
   }
 
+  const handlePickSubmissionFile = (taskId: string, file: File | undefined) => {
+    if (!file) return;
+    setTaskMsg(null);
+    if (file.size > 450 * 1024) {
+      setTaskMsg({
+        kind: 'error',
+        text: 'Direct file upload limit is 450 KB. For larger files (PPTs, videos, big PDFs), upload to Google Drive / GitHub and paste the link.',
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      setSubDrafts((prev) => {
+        const cur = prev[taskId] ?? {
+          url: '',
+          notes: '',
+          attachmentName: '',
+          attachmentDataUrl: '',
+        };
+        return {
+          ...prev,
+          [taskId]: {
+            ...cur,
+            attachmentName: file.name,
+            attachmentDataUrl: dataUrl,
+            clearAttachment: false,
+          },
+        };
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSubmitTask = async (taskId: string) => {
-    const draft = subDrafts[taskId] ?? { url: '', notes: '' };
+    const draft = subDrafts[taskId] ?? {
+      url: '',
+      notes: '',
+      attachmentName: '',
+      attachmentDataUrl: '',
+    };
     setSubmittingId(taskId);
     setTaskMsg(null);
     try {
@@ -129,6 +188,9 @@ export function StudentTasksView({
           assignmentId: taskId,
           submissionUrl: draft.url,
           notes: draft.notes,
+          attachmentName: draft.attachmentName,
+          attachmentDataUrl: draft.attachmentDataUrl,
+          clearAttachment: Boolean(draft.clearAttachment),
         }),
       });
       const data = (await res.json()) as {
@@ -144,6 +206,16 @@ export function StudentTasksView({
         data.submission!,
         ...prev.filter((s) => s.assignmentId !== taskId),
       ]);
+      setSubDrafts((prev) => ({
+        ...prev,
+        [taskId]: {
+          url: data.submission!.submissionUrl,
+          notes: data.submission!.notes,
+          attachmentName: data.submission!.attachmentName,
+          attachmentDataUrl: data.submission!.attachmentDataUrl,
+          clearAttachment: false,
+        },
+      }));
       setTaskMsg({ kind: 'success', text: 'Task submission saved! Mentors can review it now.' });
     } catch {
       setTaskMsg({ kind: 'error', text: 'Network error while submitting task.' });
@@ -216,14 +288,14 @@ export function StudentTasksView({
 
           <select
             value={moduleFilter}
-            onChange={(e) => setModuleFilter(e.target.value as 'all' | NotesModuleKey)}
-            aria-label="Filter tasks by module"
+            onChange={(e) => setModuleFilter(e.target.value)}
+            aria-label="Filter tasks by category"
             className="min-h-[36px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
           >
-            <option value="all">All Tracks</option>
-            {NOTES_MODULES.map((m) => (
-              <option key={m.key} value={m.key}>
-                {m.label}
+            <option value="all">All Categories</option>
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {formatCategoryLabel(cat)}
               </option>
             ))}
           </select>
@@ -256,9 +328,14 @@ export function StudentTasksView({
           <div className="space-y-4">
             {filteredTasks.map((task) => {
               const sub = submissions.find((s) => s.assignmentId === task.id);
-              const draft = subDrafts[task.id] ?? { url: '', notes: '' };
-              const modLabel =
-                NOTES_MODULES.find((m) => m.key === task.moduleKey)?.label ?? task.moduleKey;
+              const draft: SubmissionDraft = subDrafts[task.id] ?? {
+                url: '',
+                notes: '',
+                attachmentName: '',
+                attachmentDataUrl: '',
+              };
+              const modLabel = formatCategoryLabel(task.moduleKey);
+              const format = task.submissionFormat ?? 'any';
               const missingTeamForTeamTask = task.taskMode === 'team' && !team;
 
               return (
@@ -282,6 +359,15 @@ export function StudentTasksView({
                         >
                           {task.taskMode === 'team' && <Users className="w-3 h-3" />}
                           {task.taskMode === 'team' ? 'TEAM TASK' : 'INDIVIDUAL'}
+                        </span>
+                        <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-[#DED7CB] text-[#57534E] uppercase">
+                          {format === 'link'
+                            ? 'LINK'
+                            : format === 'text'
+                              ? 'TEXT / CODE'
+                              : format === 'file'
+                                ? 'FILE (<=450KB)'
+                                : 'LINK / TEXT / FILE'}
                         </span>
                         <span className="eyantra-mono text-[10px] font-bold text-[#F26419]">
                           {task.maxMarks} PTS
@@ -370,40 +456,133 @@ export function StudentTasksView({
                       </button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
-                      <input
-                        type="url"
-                        placeholder="Submission URL (GitHub repo, Google Drive PDF, video link)..."
-                        value={draft.url}
-                        onChange={(e) =>
-                          setSubDrafts((prev) => ({
-                            ...prev,
-                            [task.id]: { ...draft, url: e.target.value },
-                          }))
-                        }
-                        className="sm:col-span-6 min-h-[38px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Optional notes..."
-                        value={draft.notes}
-                        onChange={(e) =>
-                          setSubDrafts((prev) => ({
-                            ...prev,
-                            [task.id]: { ...draft, notes: e.target.value },
-                          }))
-                        }
-                        className="sm:col-span-4 min-h-[38px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={submittingId === task.id}
-                        onClick={() => void handleSubmitTask(task.id)}
-                        className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>{sub ? 'Update' : 'Submit'}</span>
-                      </button>
+                    <div className="space-y-2.5 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        {(format === 'any' || format === 'link') && (
+                          <input
+                            type="url"
+                            placeholder={
+                              format === 'link'
+                                ? 'Submission Link (GitHub repo, Google Drive, video link) *'
+                                : 'Link / URL (optional — GitHub, Drive, Colab, video)...'
+                            }
+                            value={draft.url}
+                            onChange={(e) =>
+                              setSubDrafts((prev) => ({
+                                ...prev,
+                                [task.id]: { ...draft, url: e.target.value },
+                              }))
+                            }
+                            className={`${
+                              format === 'link' ? 'sm:col-span-6' : 'sm:col-span-12'
+                            } min-h-[38px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs`}
+                          />
+                        )}
+
+                        {format === 'link' && (
+                          <input
+                            type="text"
+                            placeholder="Optional notes..."
+                            value={draft.notes}
+                            onChange={(e) =>
+                              setSubDrafts((prev) => ({
+                                ...prev,
+                                [task.id]: { ...draft, notes: e.target.value },
+                              }))
+                            }
+                            className="sm:col-span-4 min-h-[38px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                          />
+                        )}
+
+                        {format !== 'link' && (
+                          <textarea
+                            rows={format === 'text' ? 3 : 2}
+                            placeholder={
+                              format === 'text'
+                                ? 'Write your solution, observations, or code snippet here *'
+                                : format === 'file'
+                                  ? 'Optional description / notes for your attached file...'
+                                  : 'Written answer, observations, code snippet, or notes (optional)...'
+                            }
+                            value={draft.notes}
+                            onChange={(e) =>
+                              setSubDrafts((prev) => ({
+                                ...prev,
+                                [task.id]: { ...draft, notes: e.target.value },
+                              }))
+                            }
+                            className="sm:col-span-12 p-2.5 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {(format === 'any' || format === 'file') ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#DED7CB] eyantra-mono text-[10px] font-bold text-[#1C1917] cursor-pointer">
+                              <Paperclip className="w-3.5 h-3.5 text-[#F26419]" />
+                              <span>
+                                {draft.attachmentName ? 'Replace File' : 'Attach File (<= 450 KB)'}
+                              </span>
+                              <input
+                                type="file"
+                                accept=".pdf,.txt,.csv,.json,.zip,.ino,.py,.c,.cpp,.png,.jpg,.jpeg,.webp"
+                                onChange={(e) => {
+                                  handlePickSubmissionFile(task.id, e.target.files?.[0]);
+                                  e.target.value = '';
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+
+                            {draft.attachmentName && !draft.clearAttachment && (
+                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F0FDFA] border border-[#99F6E4] text-[10px] eyantra-mono font-bold text-[#0D9488]">
+                                <span className="max-w-[150px] truncate">{draft.attachmentName}</span>
+                                {draft.attachmentDataUrl && (
+                                  <a
+                                    href={draft.attachmentDataUrl}
+                                    download={draft.attachmentName}
+                                    title="Download attached file"
+                                    className="hover:text-[#1C1917]"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  title="Remove attachment"
+                                  onClick={() =>
+                                    setSubDrafts((prev) => ({
+                                      ...prev,
+                                      [task.id]: {
+                                        ...draft,
+                                        attachmentName: '',
+                                        attachmentDataUrl: '',
+                                        clearAttachment: true,
+                                      },
+                                    }))
+                                  }
+                                  className="hover:text-[#E53935] cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span />
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={submittingId === task.id}
+                          onClick={() => void handleSubmitTask(task.id)}
+                          className="ml-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{sub ? 'Update Submission' : 'Submit Task'}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </article>

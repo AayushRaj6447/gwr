@@ -58,12 +58,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Database is not configured.' }, { status: 503 });
   }
 
-  let body: { assignmentId?: unknown; submissionUrl?: unknown; notes?: unknown };
+  let body: {
+    assignmentId?: unknown;
+    submissionUrl?: unknown;
+    notes?: unknown;
+    attachmentName?: unknown;
+    attachmentDataUrl?: unknown;
+    clearAttachment?: unknown;
+  };
   try {
     body = (await request.json()) as {
       assignmentId?: unknown;
       submissionUrl?: unknown;
       notes?: unknown;
+      attachmentName?: unknown;
+      attachmentDataUrl?: unknown;
+      clearAttachment?: unknown;
     };
   } catch {
     return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
@@ -72,6 +82,10 @@ export async function POST(request: Request) {
   const assignmentId = typeof body.assignmentId === 'string' ? body.assignmentId.trim() : '';
   const submissionUrl = typeof body.submissionUrl === 'string' ? body.submissionUrl.trim() : '';
   const notes = typeof body.notes === 'string' ? body.notes : '';
+  const attachmentName = typeof body.attachmentName === 'string' ? body.attachmentName : '';
+  const attachmentDataUrl =
+    typeof body.attachmentDataUrl === 'string' ? body.attachmentDataUrl : '';
+  const clearAttachment = body.clearAttachment === true;
 
   try {
     const student = await getStudentByEmail(session.email);
@@ -84,6 +98,9 @@ export async function POST(request: Request) {
       student,
       submissionUrl,
       notes,
+      attachmentName,
+      attachmentDataUrl,
+      clearAttachment,
     });
     return NextResponse.json({ ok: true, submission }, { status: 200 });
   } catch (err) {

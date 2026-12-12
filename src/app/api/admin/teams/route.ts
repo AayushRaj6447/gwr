@@ -8,7 +8,6 @@ import {
   logAdminAction,
 } from '@/lib/clubStore';
 import { isMongoConfigured } from '@/lib/mongodb';
-import { isNotesModuleKey } from '@/lib/notesTypes';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,17 +43,25 @@ export async function POST(request: Request) {
   }
 
   let body: {
+    action?: unknown;
     id?: unknown;
+    teamId?: unknown;
     name?: unknown;
     track?: unknown;
+    leaderEmail?: unknown;
+    memberEmail?: unknown;
     addEmail?: unknown;
     removeEmail?: unknown;
   };
   try {
     body = (await request.json()) as {
+      action?: unknown;
       id?: unknown;
+      teamId?: unknown;
       name?: unknown;
       track?: unknown;
+      leaderEmail?: unknown;
+      memberEmail?: unknown;
       addEmail?: unknown;
       removeEmail?: unknown;
     };
@@ -62,24 +69,48 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
   }
 
+  const teamId =
+    typeof body.id === 'string'
+      ? body.id
+      : typeof body.teamId === 'string'
+        ? body.teamId
+        : undefined;
+  const action = typeof body.action === 'string' ? body.action : '';
+  const addEmail =
+    typeof body.addEmail === 'string'
+      ? body.addEmail.trim()
+      : action === 'removeMember'
+        ? undefined
+        : typeof body.memberEmail === 'string'
+          ? body.memberEmail.trim()
+          : typeof body.leaderEmail === 'string'
+            ? body.leaderEmail.trim()
+            : undefined;
+  const removeEmail =
+    typeof body.removeEmail === 'string'
+      ? body.removeEmail.trim()
+      : action === 'removeMember' && typeof body.memberEmail === 'string'
+        ? body.memberEmail.trim()
+        : undefined;
+
   try {
     const team = await adminCreateOrUpdateTeam({
-      id: typeof body.id === 'string' ? body.id : undefined,
+      id: teamId,
       name: typeof body.name === 'string' ? body.name : undefined,
-      track: isNotesModuleKey(body.track) ? body.track : undefined,
-      addEmail: typeof body.addEmail === 'string' ? body.addEmail.trim() : undefined,
-      removeEmail: typeof body.removeEmail === 'string' ? body.removeEmail.trim() : undefined,
+      track: typeof body.track === 'string' ? body.track.trim() : undefined,
+      addEmail,
+      removeEmail,
     });
 
     await logAdminAction({
       actor: session.sub,
       actorRole: session.role,
-      action: body.id ? 'TEAM_UPDATED' : 'TEAM_CREATED',
-      target: team?.name ?? String(body.id ?? body.name ?? ''),
-      details: body.addEmail
-        ? `Added ${String(body.addEmail)}`
-        : body.removeEmail
-          ? `Removed ${String(body.removeEmail)}`
+      action: teamId ? 'TEAM_UPDATED' : 'TEAM_CREATED',
+      target: team?.name ?? String(teamId ?? body.name ?? ''),
+      details: addEmail
+        ? `Added ${addEmail}`
+        : removeEmail
+          ? `Removed ${removeEmail}`
           : 'Updated team configuration',
       ip: getRequestIp(request),
     });
@@ -110,7 +141,7 @@ export async function DELETE(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const id = searchParams.get('id')?.trim() ?? '';
+  const id = (searchParams.get('id') || searchParams.get('teamId') || '').trim();
   if (!id) {
     return NextResponse.json({ error: 'Team id is required.' }, { status: 400 });
   }
