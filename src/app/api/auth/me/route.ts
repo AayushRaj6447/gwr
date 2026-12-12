@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getStudentByEmail } from '@/lib/clubStore';
+import { getClubSettings, getStudentByEmail, getTeamForStudent } from '@/lib/clubStore';
 import { isMongoConfigured } from '@/lib/mongodb';
 import { getServerStudentSession, isGoogleOAuthConfigured } from '@/lib/studentAuth';
 
@@ -12,20 +12,31 @@ export async function GET() {
 
   if (!session || !mongoConfigured) {
     return NextResponse.json(
-      { student: null, oauthConfigured, mongoConfigured },
+      { student: null, team: null, settings: null, oauthConfigured, mongoConfigured },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
   try {
-    const student = await getStudentByEmail(session.email);
+    const [student, team, settings] = await Promise.all([
+      getStudentByEmail(session.email),
+      getTeamForStudent(session.email),
+      getClubSettings(),
+    ]);
     return NextResponse.json(
-      { student, oauthConfigured, mongoConfigured },
+      { student, team, settings, oauthConfigured, mongoConfigured },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch {
     return NextResponse.json(
-      { student: null, oauthConfigured, mongoConfigured, error: 'Database unavailable.' },
+      {
+        student: null,
+        team: null,
+        settings: null,
+        oauthConfigured,
+        mongoConfigured,
+        error: 'Database unavailable.',
+      },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   }

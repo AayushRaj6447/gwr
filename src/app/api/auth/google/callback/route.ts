@@ -4,6 +4,7 @@ import { createSessionToken, getRequestIp, SESSION_COOKIE_NAME } from '@/lib/adm
 import { parseBitMesraEmail } from '@/lib/clubTypes';
 import {
   isAuthorizedCoAdmin,
+  isStudentAllowedInRoster,
   logAdminAction,
   recordCoAdminLogin,
   upsertStudentFromGoogle,
@@ -11,7 +12,6 @@ import {
 import {
   createStudentSessionToken,
   isGoogleOAuthConfigured,
-  isStudentEmailAllowed,
   OAUTH_STATE_COOKIE_NAME,
   resolveRequestOrigin,
   STUDENT_SESSION_COOKIE_NAME,
@@ -172,21 +172,17 @@ export async function GET(request: Request) {
       return response;
     }
 
-    if (!isStudentEmailAllowed(parsed.email)) {
+    const allowedInClub = await isStudentAllowedInRoster(parsed.email);
+    if (!allowedInClub) {
       return redirectWithError(origin, '/', 'authError', 'not_allowlisted', parsed.email);
     }
-
-    const displayName =
-      parsed.email === 'btech10148.25@bitmesra.ac.in'
-        ? 'AAYUSH RAJ'
-        : (userInfo.name ?? '');
 
     const student = await upsertStudentFromGoogle({
       email: parsed.email,
       roll: parsed.roll,
       batch: parsed.batch,
       batchYear: parsed.batchYear,
-      name: displayName,
+      name: userInfo.name ?? '',
       avatarUrl: userInfo.picture ?? '',
       googleSub: userInfo.sub,
     });

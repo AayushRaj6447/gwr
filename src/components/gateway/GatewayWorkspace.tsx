@@ -7,13 +7,17 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronRight,
+  ClipboardList,
   Compass,
   Cpu,
   Eye,
   GraduationCap,
+  LayoutDashboard,
   LogIn,
+  MessageSquare,
   Play,
   Sliders,
+  User,
 } from 'lucide-react';
 import { IntroSplash } from './IntroSplash';
 import { FolderCard } from './FolderCard';
@@ -22,8 +26,13 @@ import { ControlSystemsSimulationLab } from './ControlSystemsSimulationLab';
 import { ControlNotesView } from './ControlNotesView';
 import { ModuleNotesView, type OtherModuleKey } from './ModuleNotesView';
 import { ModuleSimulationView } from './ModuleSimulations';
-import { StudentPortalModal } from './StudentPortalModal';
-import type { StudentProfile } from '@/lib/clubTypes';
+import { DashboardOverview } from './DashboardOverview';
+import { StudentProfileView } from './StudentProfileView';
+import { StudentTasksView } from './StudentTasksView';
+import { DoubtForumView } from './DoubtForumView';
+import type { ClubSettings, ClubTeam, StudentProfile } from '@/lib/clubTypes';
+
+export type WorkspaceSection = 'dashboard' | 'gateway' | 'profile' | 'tasks' | 'forum';
 
 export type ModuleFolderId =
   | 'kinematics'
@@ -130,7 +139,11 @@ const MODULE_MAP: Record<ModuleFolderId, ModuleConfig> = {
   'image-processing': MODULES[3],
 };
 
-function getPageTitle(route: WorkspaceRoute): string {
+function getPageTitle(section: WorkspaceSection, route: WorkspaceRoute): string {
+  if (section === 'dashboard') return 'Dashboard | ROBOLUTION BIT Mesra';
+  if (section === 'profile') return 'Profile | ROBOLUTION BIT Mesra';
+  if (section === 'tasks') return 'Tasks | ROBOLUTION BIT Mesra';
+  if (section === 'forum') return 'Chat & Doubt Forum | ROBOLUTION BIT Mesra';
   if (route.view === 'root') return 'Gateway to Robotics 2 | ROBOLUTION';
   const mod = MODULE_MAP[route.module];
   if (route.view === 'module') return `${mod.title} | Gateway to Robotics 2`;
@@ -138,24 +151,50 @@ function getPageTitle(route: WorkspaceRoute): string {
   return `${mod.title} — Simulation | Gateway to Robotics 2`;
 }
 
+function formatAuthError(code?: string, attemptedEmail?: string): string | undefined {
+  if (!code) return undefined;
+  const emailHint = attemptedEmail ? ` (${attemptedEmail})` : '';
+  if (code === 'not_in_roster') {
+    return `Access restricted: your BIT Mesra roll number${emailHint} is not yet added to the ROBOLUTION member roster. Contact a ROBOLUTION Co-Admin or Super Admin to whitelist your roll number.`;
+  }
+  if (code === 'invalid_domain') {
+    return `Only official BIT Mesra student Google accounts matching btechXXXXX.2X@bitmesra.ac.in are allowed${emailHint}.`;
+  }
+  if (code === 'account_disabled') {
+    return `Your student account${emailHint} is currently disabled. Reach out to ROBOLUTION coordinators.`;
+  }
+  if (code === 'oauth_denied') {
+    return 'Google sign-in was cancelled before completion.';
+  }
+  if (code === 'oauth_not_configured' || code === 'db_not_configured') {
+    return 'Student sign-in is awaiting server configuration.';
+  }
+  return `Sign-in failed (${code})${emailHint}. Please try again with your @bitmesra.ac.in account.`;
+}
+
 export function GatewayWorkspace() {
   const prefersReduced = useReducedMotion();
   const [showIntro, setShowIntro] = useState(true);
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>('dashboard');
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [route, setRoute] = useState<WorkspaceRoute>({ view: 'root' });
   const [student, setStudent] = useState<StudentProfile | null>(null);
+  const [team, setTeam] = useState<ClubTeam | null>(null);
+  const [clubSettings, setClubSettings] = useState<ClubSettings | null>(null);
   const [oauthConfigured, setOauthConfigured] = useState(true);
   const [mongoConfigured, setMongoConfigured] = useState(true);
-  const [portalOpen, setPortalOpen] = useState(false);
   const [authErrorCode, setAuthErrorCode] = useState<string | undefined>(undefined);
   const [attemptedEmail, setAttemptedEmail] = useState<string | undefined>(undefined);
+  const [forumInitialTaskId, setForumInitialTaskId] = useState<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const err = params.get('authError') ?? undefined;
     const attempted = params.get('attempted') ?? undefined;
     const welcome = params.get('welcome');
+    const tabParam = params.get('tab');
 
-    if (err || welcome) {
+    if (err || welcome || tabParam) {
       window.history.replaceState({}, '', window.location.pathname);
     }
 
@@ -164,6 +203,8 @@ export function GatewayWorkspace() {
         if (!res.ok) return null;
         return (await res.json()) as {
           student?: StudentProfile | null;
+          team?: ClubTeam | null;
+          settings?: ClubSettings | null;
           oauthConfigured?: boolean;
           mongoConfigured?: boolean;
         };
@@ -173,13 +214,24 @@ export function GatewayWorkspace() {
           setShowIntro(false);
           setAuthErrorCode(err);
           setAttemptedEmail(attempted);
-          setPortalOpen(true);
-        } else if (welcome === '1') {
+          setActiveSection('profile');
+        } else if (welcome === '1' || tabParam === 'profile') {
           setShowIntro(false);
-          setPortalOpen(true);
+          setActiveSection('profile');
+        } else if (tabParam === 'tasks') {
+          setShowIntro(false);
+          setActiveSection('tasks');
+        } else if (tabParam === 'forum' || tabParam === 'chat') {
+          setShowIntro(false);
+          setActiveSection('forum');
+        } else if (tabParam === 'gateway') {
+          setShowIntro(false);
+          setActiveSection('gateway');
         }
         if (!data) return;
         setStudent(data.student ?? null);
+        setTeam(data.team ?? null);
+        setClubSettings(data.settings ?? null);
         if (typeof data.oauthConfigured === 'boolean') setOauthConfigured(data.oauthConfigured);
         if (typeof data.mongoConfigured === 'boolean') setMongoConfigured(data.mongoConfigured);
       })
@@ -188,7 +240,7 @@ export function GatewayWorkspace() {
           setShowIntro(false);
           setAuthErrorCode(err);
           setAttemptedEmail(attempted);
-          setPortalOpen(true);
+          setActiveSection('profile');
         }
       });
   }, []);
@@ -225,54 +277,107 @@ export function GatewayWorkspace() {
   );
 
   useEffect(() => {
-    document.title = getPageTitle(route);
-  }, [route]);
+    document.title = getPageTitle(activeSection, route);
+  }, [activeSection, route]);
 
   const parentRoute: WorkspaceRoute | null =
-    route.view === 'root'
+    activeSection !== 'gateway' || route.view === 'root'
       ? null
       : route.view === 'module'
         ? { view: 'root' }
         : { view: 'module', module: route.module };
 
   const activeModule = route.view === 'root' ? null : MODULE_MAP[route.module];
+  const authErrorText = formatAuthError(authErrorCode, attemptedEmail);
+
+  const navTabs: Array<{
+    id: WorkspaceSection;
+    label: string;
+    shortLabel: string;
+    sub: string;
+    icon: typeof Compass;
+  }> = [
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      shortLabel: 'Home',
+      sub: 'Overview & Quick Feed',
+      icon: LayoutDashboard,
+    },
+    {
+      id: 'gateway',
+      label: 'Gateway to Robotics 2',
+      shortLabel: 'Gateway',
+      sub: 'Modules · Notes · Labs',
+      icon: Compass,
+    },
+    {
+      id: 'tasks',
+      label: 'Tasks',
+      shortLabel: 'Tasks',
+      sub: 'Individual & Team',
+      icon: ClipboardList,
+    },
+    {
+      id: 'forum',
+      label: 'Chat & Doubts',
+      shortLabel: 'Chat',
+      sub: 'Q&A Doubt Forum',
+      icon: MessageSquare,
+    },
+    {
+      id: 'profile',
+      label: 'Profile & Team',
+      shortLabel: 'Profile',
+      sub: student ? `${student.roll} · '${student.batch}` : 'Sign in · BIT Mesra',
+      icon: User,
+    },
+  ];
 
   return (
     <div className="eyantra-bg h-screen w-screen overflow-hidden flex flex-col text-[#1C1917]">
       {showIntro && <IntroSplash onComplete={() => setShowIntro(false)} />}
 
-      {/* Top Persistent Navigation / Breadcrumb Bar */}
-      <header className="h-[52px] shrink-0 bg-white/90 backdrop-blur border-b border-[#E7E1D6] px-4 sm:px-6 flex items-center justify-between gap-3 z-30">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Compact Top Navigation / Breadcrumb Bar */}
+      <header className="h-[40px] shrink-0 bg-white/95 backdrop-blur border-b border-[#E7E1D6] px-3 sm:px-5 flex items-center justify-between gap-2 z-30">
+        <div className="flex items-center gap-2 min-w-0">
           {parentRoute ? (
             <button
               type="button"
               onClick={() => navigateTo(parentRoute, 'backward')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#DED7CB] eyantra-mono text-xs font-bold text-[#1C1917] transition active:scale-95 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#DED7CB] eyantra-mono text-[10px] font-bold text-[#1C1917] transition active:scale-95 cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#F26419]" />
+              <ArrowLeft className="w-3 h-3 text-[#F26419]" />
               <span>Back</span>
             </button>
           ) : (
-            <span className="inline-flex items-center gap-2 eyantra-mono text-[11px] font-bold tracking-[0.14em] text-[#F26419] uppercase shrink-0">
-              <span className="w-2 h-2 rounded-full bg-[#F26419]" aria-hidden="true" />
-              ROBOLUTION // BIT MESRA
+            <span className="inline-flex items-center gap-1.5 eyantra-mono text-[10px] font-bold tracking-[0.12em] text-[#F26419] uppercase shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F26419]" aria-hidden="true" />
+              {activeSection === 'dashboard'
+                ? 'ROBOLUTION // DASHBOARD'
+                : activeSection === 'gateway'
+                  ? 'ROBOLUTION // BIT MESRA'
+                  : activeSection === 'profile'
+                    ? 'ROBOLUTION // STUDENT PROFILE'
+                    : activeSection === 'tasks'
+                      ? 'ROBOLUTION // CLUB TASKS'
+                      : 'ROBOLUTION // DOUBT FORUM'}
             </span>
           )}
 
-          {/* Breadcrumb Trail */}
-          {route.view !== 'root' && activeModule && (
+          {/* Breadcrumb Trail (only inside Gateway modules) */}
+          {activeSection === 'gateway' && route.view !== 'root' && activeModule && (
             <nav aria-label="Breadcrumb" className="flex items-center gap-1 min-w-0 overflow-hidden">
               <button
                 type="button"
                 onClick={() => navigateTo({ view: 'root' }, 'backward')}
-                className="eyantra-mono text-xs font-medium text-[#78716C] hover:text-[#F26419] transition truncate cursor-pointer"
+                className="eyantra-mono text-[10.5px] font-medium text-[#78716C] hover:text-[#F26419] transition truncate cursor-pointer"
               >
                 Gateway to Robotics 2
               </button>
-              <ChevronRight className="w-3.5 h-3.5 text-[#A89F96] shrink-0" aria-hidden="true" />
+              <ChevronRight className="w-3 h-3 text-[#A89F96] shrink-0" aria-hidden="true" />
               {route.view === 'module' ? (
-                <span className="eyantra-mono text-xs font-bold text-[#1C1917] truncate">
+                <span className="eyantra-mono text-[10.5px] font-bold text-[#1C1917] truncate">
                   {activeModule.title}
                 </span>
               ) : (
@@ -280,12 +385,12 @@ export function GatewayWorkspace() {
                   <button
                     type="button"
                     onClick={() => navigateTo({ view: 'module', module: activeModule.id }, 'backward')}
-                    className="eyantra-mono text-xs font-medium text-[#78716C] hover:text-[#F26419] transition truncate cursor-pointer"
+                    className="eyantra-mono text-[10.5px] font-medium text-[#78716C] hover:text-[#F26419] transition truncate cursor-pointer"
                   >
                     {activeModule.title}
                   </button>
-                  <ChevronRight className="w-3.5 h-3.5 text-[#A89F96] shrink-0" aria-hidden="true" />
-                  <span className="eyantra-mono text-xs font-bold text-[#1C1917] truncate">
+                  <ChevronRight className="w-3 h-3 text-[#A89F96] shrink-0" aria-hidden="true" />
+                  <span className="eyantra-mono text-[10.5px] font-bold text-[#1C1917] truncate">
                     {route.view === 'notes' ? 'Notes' : 'Simulation'}
                   </span>
                 </>
@@ -294,22 +399,22 @@ export function GatewayWorkspace() {
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
               setAuthErrorCode(undefined);
-              setPortalOpen(true);
+              setActiveSection('profile');
             }}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border eyantra-mono text-[10px] font-bold tracking-wider uppercase transition cursor-pointer ${
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border eyantra-mono text-[9.5px] font-bold tracking-wider uppercase transition cursor-pointer ${
               student
                 ? 'bg-[#F0FDFA] hover:bg-[#0D9488] text-[#0D9488] hover:text-white border-[#99F6E4]'
-                : 'bg-[#FAF7F2] hover:bg-[#221D19] text-[#57534E] hover:text-[#F5F0E8] border-[#DED7CB] hover:border-[#221D19]'
+                : 'bg-[#FAF7F2] hover:bg-[#FFF3EB] text-[#57534E] hover:text-[#F26419] border-[#DED7CB] hover:border-[#F26419]/40'
             }`}
           >
             {student ? (
               <>
-                <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+                <GraduationCap className="w-3 h-3" aria-hidden="true" />
                 <span>
                   {student.roll} · &apos;{student.batch}
                 </span>
@@ -317,21 +422,197 @@ export function GatewayWorkspace() {
             ) : (
               <>
                 <LogIn className="w-3 h-3 text-[#F26419]" aria-hidden="true" />
-                <span>Student Sign In</span>
+                <span>Sign In</span>
               </>
             )}
           </button>
-          <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full bg-[#221D19] text-[#F5F0E8] eyantra-mono text-[10px] font-semibold tracking-wider">
-            EST. 2001 // LAB v2
+          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#E7E1D6] text-[#57534E] eyantra-mono text-[9px] font-semibold tracking-wider">
+            EST. 2001 // v2
           </span>
         </div>
       </header>
 
-      {/* Main Stage */}
-      <div
-        className="flex-1 min-h-0 flex flex-col overflow-hidden"
-        style={{ viewTransitionName: 'gateway-stage' }}
-      >
+      {/* Workspace Body: Compact In-Theme Hover-Collapsible Left Vertical Taskbar + Stage */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Desktop Collapsible Left Vertical Sidebar (shrinks to small symbols when not hovered) */}
+        <aside
+          aria-label="Workspace sections"
+          onMouseEnter={() => setSidebarExpanded(true)}
+          onMouseLeave={() => setSidebarExpanded(false)}
+          onFocusCapture={() => setSidebarExpanded(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setSidebarExpanded(false);
+            }
+          }}
+          className={`hidden md:flex flex-col shrink-0 bg-white/95 backdrop-blur text-[#1C1917] border-r border-[#E7E1D6] transition-[width] duration-200 ease-out overflow-hidden z-20 select-none ${
+            sidebarExpanded ? 'w-[184px]' : 'w-[46px]'
+          }`}
+        >
+          <div className="px-2 py-2 border-b border-[#EFEAE1] flex items-center gap-2">
+            <div className="w-7 h-7 rounded-lg bg-[#FFF3EB] border border-[#F26419]/30 flex items-center justify-center shrink-0">
+              <span className="eyantra-mono text-[10px] font-extrabold text-[#F26419]">R2</span>
+            </div>
+            <div
+              className={`min-w-0 transition-opacity duration-150 ${
+                sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              <p className="eyantra-mono text-[9px] font-bold tracking-[0.12em] uppercase text-[#F26419] truncate">
+                ROBOLUTION
+              </p>
+              <p className="text-[9.5px] text-[#78716C] truncate">Workspace</p>
+            </div>
+          </div>
+
+          <nav className="flex-1 py-2 px-1.5 space-y-1 overflow-y-auto">
+            {navTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeSection === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  title={tab.label}
+                  onClick={() => {
+                    if (tab.id === 'forum') {
+                      setForumInitialTaskId(null);
+                    }
+                    setActiveSection(tab.id);
+                  }}
+                  className={`w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-left transition cursor-pointer relative ${
+                    isActive
+                      ? 'bg-[#FFF3EB] text-[#F26419] border border-[#F26419]/35 shadow-2xs'
+                      : 'text-[#57534E] border border-transparent hover:bg-[#FAF7F2] hover:text-[#1C1917]'
+                  }`}
+                >
+                  <div className="w-5 h-5 flex items-center justify-center shrink-0 relative">
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    {!sidebarExpanded && tab.id === 'profile' && student && (
+                      <span
+                        className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[#0D9488] ring-2 ring-white"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                  <div
+                    className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                      sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                    }`}
+                  >
+                    <p className="text-[11px] font-bold leading-tight truncate">{tab.label}</p>
+                    <p
+                      className={`eyantra-mono text-[8.5px] leading-tight truncate ${
+                        isActive ? 'text-[#F26419]/80' : 'text-[#78716C]'
+                      }`}
+                    >
+                      {tab.sub}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Compact Student Identity Footer inside Sidebar */}
+          <div className="p-1.5 border-t border-[#EFEAE1]">
+            <button
+              type="button"
+              onClick={() => setActiveSection('profile')}
+              title={student ? `${student.name} (${student.roll})` : 'Sign in with BIT Mesra Google'}
+              className="w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] transition cursor-pointer text-left"
+            >
+              <div className="w-6 h-6 rounded-md bg-[#FAF7F2] border border-[#DED7CB] overflow-hidden flex items-center justify-center shrink-0">
+                {student?.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={student.avatarUrl}
+                    alt={student.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <GraduationCap
+                    className={`w-3.5 h-3.5 ${student ? 'text-[#0D9488]' : 'text-[#78716C]'}`}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+              <div
+                className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                  sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                <p className="text-[10px] font-bold text-[#1C1917] truncate">
+                  {student ? student.name : 'Not Signed In'}
+                </p>
+                <p className="eyantra-mono text-[8.5px] text-[#78716C] truncate">
+                  {student ? `${student.roll} · '${student.batch}` : 'Tap to Sign In'}
+                </p>
+              </div>
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Content Column */}
+        <div
+          className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+          style={{ viewTransitionName: 'gateway-stage' }}
+        >
+          {activeSection === 'dashboard' && (
+            <DashboardOverview
+              student={student}
+              team={team}
+              oauthConfigured={oauthConfigured}
+              mongoConfigured={mongoConfigured}
+              onNavigateSection={(sec) => setActiveSection(sec)}
+              onOpenModule={(moduleId, subview = 'module') => {
+                setActiveSection('gateway');
+                if (subview === 'notes') {
+                  navigateTo({ view: 'notes', module: moduleId }, 'forward');
+                } else if (subview === 'simulation') {
+                  navigateTo({ view: 'simulation', module: moduleId }, 'forward');
+                } else {
+                  navigateTo({ view: 'module', module: moduleId }, 'forward');
+                }
+              }}
+            />
+          )}
+          {activeSection === 'profile' && (
+            <StudentProfileView
+              key={student?.id ?? 'guest'}
+              student={student}
+              team={team}
+              settings={clubSettings}
+              oauthConfigured={oauthConfigured}
+              mongoConfigured={mongoConfigured}
+              authErrorText={authErrorText}
+              onStudentUpdated={setStudent}
+              onTeamUpdated={setTeam}
+            />
+          )}
+
+          {activeSection === 'tasks' && (
+            <StudentTasksView
+              student={student}
+              team={team}
+              onAskDoubtForTask={(taskId) => {
+                setForumInitialTaskId(taskId);
+                setActiveSection('forum');
+              }}
+              onGoToProfile={() => setActiveSection('profile')}
+            />
+          )}
+
+          {activeSection === 'forum' && (
+            <DoubtForumView
+              isAuthenticated={Boolean(student)}
+              initialTaskId={forumInitialTaskId}
+              onClearInitialTask={() => setForumInitialTaskId(null)}
+            />
+          )}
+
+          {activeSection === 'gateway' && (
+            <>
         {/* ================================================================ */}
         {/* ROOT VIEW: GATEWAY TO ROBOTICS 2 + 4 FOLDERS (KINEMATICS FIRST)  */}
         {/* ================================================================ */}
@@ -522,19 +803,39 @@ export function GatewayWorkspace() {
             )}
           </div>
         )}
+            </>
+          )}
+        </div>
       </div>
 
-      <StudentPortalModal
-        key={student?.id ?? 'guest'}
-        open={portalOpen}
-        onClose={() => setPortalOpen(false)}
-        student={student}
-        oauthConfigured={oauthConfigured}
-        mongoConfigured={mongoConfigured}
-        authErrorCode={authErrorCode}
-        attemptedEmail={attemptedEmail}
-        onStudentUpdated={setStudent}
-      />
+      {/* Compact In-Theme Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile workspace tabs"
+        className="md:hidden shrink-0 bg-white/95 backdrop-blur text-[#1C1917] border-t border-[#E7E1D6] grid grid-cols-5 z-30"
+      >
+        {navTabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeSection === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                if (tab.id === 'forum') setForumInitialTaskId(null);
+                setActiveSection(tab.id);
+              }}
+              className={`py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition ${
+                isActive ? 'text-[#F26419] bg-[#FFF3EB]' : 'text-[#57534E]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="eyantra-mono text-[8.5px] font-bold truncate max-w-full">
+                {tab.shortLabel}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

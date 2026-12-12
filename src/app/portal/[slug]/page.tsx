@@ -3,16 +3,24 @@ import React from 'react';
 import { notFound } from 'next/navigation';
 import { getServerAdminSession, isAuthConfigured } from '@/lib/adminAuth';
 import {
+  getAtlasStorageStats,
+  getClubSettings,
   listAllStudents,
   listAllSubmissions,
+  listAllTeams,
+  listAllowedRolls,
   listAssignments,
   listAuditLogs,
   listCoAdmins,
 } from '@/lib/clubStore';
 import type {
+  AllowedRollEntry,
   AssignmentSubmission,
+  AtlasStorageStats,
   AuditLogEntry,
   ClubAssignment,
+  ClubSettings,
+  ClubTeam,
   CoAdminAccount,
   StudentProfile,
 } from '@/lib/clubTypes';
@@ -70,26 +78,52 @@ export default async function SecretAdminPortalPage({
   );
   const mongoConfigured = isMongoConfigured();
 
+  const defaultSettings: ClubSettings = {
+    restrictToRoster: false,
+    maxTeamSize: 4,
+    allowStudentTeamCreation: true,
+    updatedAt: new Date(0).toISOString(),
+  };
+
   const [notesState, repoInfo, initialCoAdmins, clubData] = await Promise.all([
     loadNotesState({ fresh: true }),
     Promise.resolve(getNotesRepoInfo()),
     listCoAdmins().catch(() => [] as CoAdminAccount[]),
     mongoConfigured
       ? Promise.all([
-          listAllStudents().catch(() => []),
-          listAssignments({ includeUnpublished: true }).catch(() => []),
-          listAllSubmissions().catch(() => []),
-          session.role === 'superadmin' ? listAuditLogs(250).catch(() => []) : Promise.resolve([]),
+          listAllStudents().catch(() => [] as StudentProfile[]),
+          listAssignments({ includeUnpublished: true }).catch(() => [] as ClubAssignment[]),
+          listAllSubmissions().catch(() => [] as AssignmentSubmission[]),
+          session.role === 'superadmin'
+            ? listAuditLogs(250).catch(() => [] as AuditLogEntry[])
+            : Promise.resolve([] as AuditLogEntry[]),
+          getClubSettings().catch(() => defaultSettings),
+          listAllowedRolls().catch(() => [] as AllowedRollEntry[]),
+          listAllTeams().catch(() => [] as ClubTeam[]),
+          getAtlasStorageStats().catch(() => null as AtlasStorageStats | null),
         ])
-      : Promise.resolve([[], [], [], []] as [
+      : Promise.resolve([[], [], [], [], defaultSettings, [], [], null] as [
           StudentProfile[],
           ClubAssignment[],
           AssignmentSubmission[],
           AuditLogEntry[],
+          ClubSettings,
+          AllowedRollEntry[],
+          ClubTeam[],
+          AtlasStorageStats | null,
         ]),
   ]);
 
-  const [initialStudents, initialAssignments, initialSubmissions, initialAuditLogs] = clubData;
+  const [
+    initialStudents,
+    initialAssignments,
+    initialSubmissions,
+    initialAuditLogs,
+    initialSettings,
+    initialAllowedRolls,
+    initialTeams,
+    initialStorageStats,
+  ] = clubData;
 
   return (
     <AdminDashboard
@@ -109,6 +143,10 @@ export default async function SecretAdminPortalPage({
       initialSubmissions={initialSubmissions}
       initialCoAdmins={initialCoAdmins}
       initialAuditLogs={initialAuditLogs}
+      initialSettings={initialSettings}
+      initialAllowedRolls={initialAllowedRolls}
+      initialTeams={initialTeams}
+      initialStorageStats={initialStorageStats}
     />
   );
 }

@@ -1,14 +1,21 @@
+import crypto from 'node:crypto';
 import { ObjectId, type WithId, type Document } from 'mongodb';
 import { getClubDb, isMongoConfigured } from './mongodb';
 import {
   BIT_MESRA_BRANCHES,
   parseBitMesraEmail,
+  type AllowedRollEntry,
   type AssignmentSubmission,
+  type AtlasStorageStats,
   type AuditLogEntry,
   type ClubAssignment,
-  type CoAdminAccount,
+  type ClubSettings,
+  type ClubTeam,
+  type ClubTeamMember,
   type StudentProfile,
   type SubmissionStatus,
+  type TaskMode,
+  type CoAdminAccount,
 } from './clubTypes';
 import { isNotesModuleKey, type NotesModuleKey } from './notesTypes';
 
@@ -33,9 +40,25 @@ function sanitizeHttpUrl(raw: unknown, maxLen = 300): string {
   return '';
 }
 
+function sanitizeAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (
+    /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) &&
+    trimmed.length <= 95_000
+  ) {
+    return trimmed;
+  }
+  const http = sanitizeHttpUrl(trimmed, 500);
+  return http || null;
+}
+
 function serializeStudent(doc: WithId<Document>): StudentProfile {
   const completedRaw = Array.isArray(doc.completedModules) ? doc.completedModules : [];
   const completedModules = completedRaw.filter((m): m is NotesModuleKey => isNotesModuleKey(m));
+  const googleAvatarUrl = String(doc.googleAvatarUrl ?? '');
+  const avatarUrl = String(doc.avatarUrl ?? '') || googleAvatarUrl;
 
   return {
     id: doc._id.toString(),
@@ -44,13 +67,15 @@ function serializeStudent(doc: WithId<Document>): StudentProfile {
     batch: String(doc.batch ?? ''),
     batchYear: typeof doc.batchYear === 'number' ? doc.batchYear : 2000 + Number(doc.batch || 0),
     name: String(doc.name ?? 'BIT Mesra Student'),
-    avatarUrl: String(doc.avatarUrl ?? ''),
+    avatarUrl,
+    googleAvatarUrl,
     branch: String(doc.branch ?? ''),
     clubTrack: isNotesModuleKey(doc.clubTrack) ? doc.clubTrack : 'control-systems',
     githubUrl: String(doc.githubUrl ?? ''),
     linkedinUrl: String(doc.linkedinUrl ?? ''),
     phone: String(doc.phone ?? ''),
     bio: String(doc.bio ?? ''),
+    teamId: typeof doc.teamId === 'string' && doc.teamId ? doc.teamId : null,
     completedModules,
     role: 'student',
     createdAt: toIsoString(doc.createdAt),
@@ -59,10 +84,12 @@ function serializeStudent(doc: WithId<Document>): StudentProfile {
 }
 
 function serializeAssignment(doc: WithId<Document>): ClubAssignment {
+  const taskMode: TaskMode = doc.taskMode === 'team' ? 'team' : 'individual';
   return {
     id: doc._id.toString(),
     title: String(doc.title ?? ''),
     moduleKey: isNotesModuleKey(doc.moduleKey) ? doc.moduleKey : 'control-systems',
+    taskMode,
     description: String(doc.description ?? ''),
     dueDate: String(doc.dueDate ?? ''),
     maxMarks: typeof doc.maxMarks === 'number' ? doc.maxMarks : 100,
@@ -81,6 +108,8 @@ function serializeSubmission(doc: WithId<Document>): AssignmentSubmission {
   return {
     id: doc._id.toString(),
     assignmentId: String(doc.assignmentId ?? ''),
+    teamId: typeof doc.teamId === 'string' && doc.teamId ? doc.teamId : null,
+    teamName: String(doc.teamName ?? ''),
     studentEmail: String(doc.studentEmail ?? ''),
     studentRoll: String(doc.studentRoll ?? ''),
     studentName: String(doc.studentName ?? ''),
@@ -95,6 +124,179 @@ function serializeSubmission(doc: WithId<Document>): AssignmentSubmission {
   };
 }
 
+// ============================================================================
+// CLUB SETTINGS & ROBOLUTION ROSTER ALLOWLIST
+// ============================================================================
+const DEFAULT_SEED_EMAIL = 'btech10148.25@bitmesra.ac.in';
+
+export async function getClubSettings(): Promise<ClubSettings> {
+  if (!isMongoConfigured()) {
+    return {
+      restrictToRoster: true,
+      maxTeamSize: 4,
+      allowStudentTeamCreation: true,
+      updatedAt: new Date(0).toISOString(),
+    };
+  }
+  const db = await getClubDb();
+  const doc = await db.collection('club_settings').findOne({ _id: 'global' as unknown as ObjectId });
+  if (!doc) {
+    return {
+      restrictToRoster: true,
+      maxTeamSize: 4,
+      allowStudentTeamCreation: true,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  return {
+    restrictToRoster: doc.restrictToRoster !== false,
+    maxTeamSize:
+      typeof doc.maxTeamSize === 'number' && doc.maxTeamSize >= 1 && doc.maxTeamSize <= 10
+        ? Math.floor(doc.maxTeamSize)
+        : 4,
+    allowStudentTeamCreation: doc.allowStudentTeamCreation !== false,
+    updatedAt: toIsoString(doc.updatedAt),
+  };
+}
+
+export async function updateClubSettings(raw: Record<string, unknown>): Promise<ClubSettings> {
+  const db = await getClubDb();
+  const current = await getClubSettings();
+  const patch: Record<string, unknown> = {
+    restrictToRoster:
+      typeof raw.restrictToRoster === 'boolean' ? raw.restrictToRoster : current.restrictToRoster,
+    allowStudentTeamCreation:
+      typeof raw.allowStudentTeamCreation === 'boolean'
+        ? raw.allowStudentTeamCreation
+        : current.allowStudentTeamCreation,
+    maxTeamSize: current.maxTeamSize,
+    updatedAt: new Date(),
+  };
+
+  if (raw.maxTeamSize !== undefined) {
+    const n = Number(raw.maxTeamSize);
+    if (Number.isFinite(n) && n >= 1 && n <= 10) {
+      patch.maxTeamSize = Math.floor(n);
+    }
+  }
+
+  await db
+    .collection('club_settings')
+    .updateOne(
+      { _id: 'global' as unknown as ObjectId },
+      { $set: patch },
+      { upsert: true }
+    );
+  return getClubSettings();
+}
+
+async function ensureDefaultAllowedRollSeed(): Promise<void> {
+  const db = await getClubDb();
+  const count = await db.collection('allowed_rolls').countDocuments();
+  if (count > 0) return;
+
+  const parsed = parseBitMesraEmail(DEFAULT_SEED_EMAIL);
+  if (!parsed) return;
+  await db.collection('allowed_rolls').updateOne(
+    { email: parsed.email },
+    {
+      $setOnInsert: {
+        email: parsed.email,
+        roll: parsed.roll,
+        batch: parsed.batch,
+        note: 'Initial club seed',
+        addedBy: 'system',
+        createdAt: new Date(),
+      },
+    },
+    { upsert: true }
+  );
+}
+
+export async function listAllowedRolls(): Promise<AllowedRollEntry[]> {
+  if (!isMongoConfigured()) return [];
+  await ensureDefaultAllowedRollSeed();
+  const db = await getClubDb();
+  const docs = await db
+    .collection('allowed_rolls')
+    .find({})
+    .sort({ batch: -1, roll: 1 })
+    .limit(1000)
+    .toArray();
+  return docs.map((doc) => ({
+    id: doc._id.toString(),
+    email: String(doc.email ?? ''),
+    roll: String(doc.roll ?? ''),
+    batch: String(doc.batch ?? ''),
+    note: String(doc.note ?? ''),
+    addedBy: String(doc.addedBy ?? 'admin'),
+    createdAt: toIsoString(doc.createdAt),
+  }));
+}
+
+export async function addAllowedRolls(
+  entries: Array<{ email: string; note?: string }>,
+  addedBy: string
+): Promise<{ addedCount: number; list: AllowedRollEntry[] }> {
+  const db = await getClubDb();
+  const now = new Date();
+  let addedCount = 0;
+
+  for (const item of entries) {
+    const parsed = parseBitMesraEmail(item.email);
+    if (!parsed) continue;
+    const res = await db.collection('allowed_rolls').updateOne(
+      { email: parsed.email },
+      {
+        $setOnInsert: {
+          email: parsed.email,
+          roll: parsed.roll,
+          batch: parsed.batch,
+          note: (item.note ?? '').trim().slice(0, 120),
+          addedBy,
+          createdAt: now,
+        },
+      },
+      { upsert: true }
+    );
+    if (res.upsertedCount > 0) addedCount += 1;
+  }
+
+  return { addedCount, list: await listAllowedRolls() };
+}
+
+export async function removeAllowedRoll(id: string): Promise<boolean> {
+  if (!ObjectId.isValid(id)) return false;
+  const db = await getClubDb();
+  const res = await db.collection('allowed_rolls').deleteOne({ _id: new ObjectId(id) });
+  return res.deletedCount > 0;
+}
+
+export async function isStudentAllowedInRoster(rawEmail: string): Promise<boolean> {
+  const parsed = parseBitMesraEmail(rawEmail);
+  if (!parsed) return false;
+
+  const envAllow = process.env.STUDENT_ALLOWLIST_EMAILS?.trim();
+  if (envAllow === '*') return true;
+
+  if (!isMongoConfigured()) {
+    return parsed.email === DEFAULT_SEED_EMAIL;
+  }
+
+  const settings = await getClubSettings();
+  if (!settings.restrictToRoster) {
+    return true;
+  }
+
+  await ensureDefaultAllowedRollSeed();
+  const db = await getClubDb();
+  const match = await db.collection('allowed_rolls').findOne({ email: parsed.email });
+  return Boolean(match);
+}
+
+// ============================================================================
+// STUDENTS
+// ============================================================================
 export async function upsertStudentFromGoogle(params: {
   email: string;
   roll: string;
@@ -107,7 +309,7 @@ export async function upsertStudentFromGoogle(params: {
   const db = await getClubDb();
   const students = db.collection('students');
   const now = new Date();
-  const safeName = params.name.trim().slice(0, 100) || `Roll ${params.roll}`;
+  const googleName = params.name.trim().slice(0, 100) || `Roll ${params.roll}`;
 
   const existing = await students.findOne({ email: params.email });
   if (!existing) {
@@ -116,8 +318,9 @@ export async function upsertStudentFromGoogle(params: {
       roll: params.roll,
       batch: params.batch,
       batchYear: params.batchYear,
-      name: safeName,
+      name: googleName,
       avatarUrl: params.avatarUrl,
+      googleAvatarUrl: params.avatarUrl,
       googleSub: params.googleSub,
       branch: '',
       clubTrack: 'control-systems' as NotesModuleKey,
@@ -125,6 +328,7 @@ export async function upsertStudentFromGoogle(params: {
       linkedinUrl: '',
       phone: '',
       bio: '',
+      teamId: null as string | null,
       completedModules: [] as NotesModuleKey[],
       role: 'student' as const,
       createdAt: now,
@@ -134,14 +338,19 @@ export async function upsertStudentFromGoogle(params: {
     return serializeStudent({ _id: res.insertedId, ...insertDoc });
   }
 
+  const existingName = String(existing.name ?? '').trim();
+  const shouldHydrateGoogleName =
+    !existingName || existingName === 'BIT Mesra Student' || existingName.startsWith('Roll ');
+
   await students.updateOne(
     { _id: existing._id },
     {
       $set: {
         googleSub: params.googleSub,
-        avatarUrl: params.avatarUrl || existing.avatarUrl || '',
+        googleAvatarUrl: params.avatarUrl || String(existing.googleAvatarUrl ?? ''),
+        ...(!existing.avatarUrl && params.avatarUrl ? { avatarUrl: params.avatarUrl } : {}),
+        ...(shouldHydrateGoogleName ? { name: googleName } : {}),
         lastLoginAt: now,
-        ...(!existing.name ? { name: safeName } : {}),
       },
     }
   );
@@ -166,6 +375,12 @@ export async function updateStudentProfile(
   if (typeof raw.name === 'string') {
     const name = raw.name.trim().slice(0, 100);
     if (name.length >= 2) patch.name = name;
+  }
+  if ('avatarUrl' in raw) {
+    const sanitized = sanitizeAvatarUrl(raw.avatarUrl);
+    if (sanitized !== null) {
+      patch.avatarUrl = sanitized;
+    }
   }
   if (typeof raw.branch === 'string') {
     const upper = raw.branch.trim().toUpperCase().slice(0, 24);
@@ -214,6 +429,343 @@ export async function listAllStudents(): Promise<StudentProfile[]> {
   return docs.map(serializeStudent);
 }
 
+export async function deleteStudentByEmail(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  const db = await getClubDb();
+  const student = await getStudentByEmail(normalized);
+  if (student?.teamId) {
+    await removeMemberFromTeam(student.teamId, normalized).catch(() => undefined);
+  }
+  const res = await db.collection('students').deleteOne({ email: normalized });
+  if (res.deletedCount > 0) {
+    await db.collection('submissions').deleteMany({ studentEmail: normalized });
+    return true;
+  }
+  return false;
+}
+
+// ============================================================================
+// TEAMS
+// ============================================================================
+async function hydrateTeams(teamDocs: WithId<Document>[]): Promise<ClubTeam[]> {
+  if (teamDocs.length === 0) return [];
+  const db = await getClubDb();
+  const allEmails = Array.from(
+    new Set(
+      teamDocs.flatMap((t) =>
+        Array.isArray(t.memberEmails) ? t.memberEmails.map((e) => String(e).toLowerCase()) : []
+      )
+    )
+  );
+  const studentDocs = allEmails.length
+    ? await db
+        .collection('students')
+        .find({ email: { $in: allEmails } })
+        .toArray()
+    : [];
+  const studentMap = new Map<string, StudentProfile>();
+  for (const doc of studentDocs) {
+    const s = serializeStudent(doc);
+    studentMap.set(s.email, s);
+  }
+
+  return teamDocs.map((doc) => {
+    const memberEmails = Array.isArray(doc.memberEmails)
+      ? doc.memberEmails.map((e) => String(e).toLowerCase())
+      : [];
+    const members: ClubTeamMember[] = memberEmails.map((email) => {
+      const s = studentMap.get(email);
+      if (s) {
+        return {
+          email: s.email,
+          roll: s.roll,
+          batch: s.batch,
+          name: s.name,
+          avatarUrl: s.avatarUrl,
+        };
+      }
+      const parsed = parseBitMesraEmail(email);
+      return {
+        email,
+        roll: parsed?.roll ?? '',
+        batch: parsed?.batch ?? '',
+        name: email.split('@')[0],
+        avatarUrl: '',
+      };
+    });
+
+    return {
+      id: doc._id.toString(),
+      name: String(doc.name ?? ''),
+      joinCode: String(doc.joinCode ?? ''),
+      track: isNotesModuleKey(doc.track) ? doc.track : 'control-systems',
+      leaderEmail: String(doc.leaderEmail ?? ''),
+      memberEmails,
+      members,
+      createdAt: toIsoString(doc.createdAt),
+      updatedAt: toIsoString(doc.updatedAt),
+    };
+  });
+}
+
+export async function getTeamById(teamId: string): Promise<ClubTeam | null> {
+  if (!ObjectId.isValid(teamId)) return null;
+  const db = await getClubDb();
+  const doc = await db.collection('teams').findOne({ _id: new ObjectId(teamId) });
+  if (!doc) return null;
+  const [hydrated] = await hydrateTeams([doc]);
+  return hydrated ?? null;
+}
+
+export async function getTeamForStudent(email: string): Promise<ClubTeam | null> {
+  const db = await getClubDb();
+  const doc = await db.collection('teams').findOne({ memberEmails: email.trim().toLowerCase() });
+  if (!doc) return null;
+  const [hydrated] = await hydrateTeams([doc]);
+  return hydrated ?? null;
+}
+
+export async function listAllTeams(): Promise<ClubTeam[]> {
+  const db = await getClubDb();
+  const docs = await db.collection('teams').find({}).sort({ createdAt: -1 }).limit(300).toArray();
+  return hydrateTeams(docs);
+}
+
+function generateTeamJoinCode(): string {
+  return `ROBO-${crypto.randomInt(1000, 9999)}`;
+}
+
+export async function createTeamForStudent(params: {
+  name: string;
+  track: NotesModuleKey;
+  student: StudentProfile;
+}): Promise<ClubTeam> {
+  const settings = await getClubSettings();
+  if (!settings.allowStudentTeamCreation) {
+    throw new Error('Team creation is currently locked by Club Admins.');
+  }
+  const existingTeam = await getTeamForStudent(params.student.email);
+  if (existingTeam) {
+    throw new Error('You are already in a team. Leave your current team first.');
+  }
+
+  const cleanName = params.name.trim().slice(0, 60);
+  if (cleanName.length < 2) {
+    throw new Error('Team name must be at least 2 characters.');
+  }
+
+  const db = await getClubDb();
+  const now = new Date();
+  let joinCode = generateTeamJoinCode();
+  for (let i = 0; i < 5; i++) {
+    const dup = await db.collection('teams').findOne({ joinCode });
+    if (!dup) break;
+    joinCode = generateTeamJoinCode();
+  }
+
+  const doc = {
+    name: cleanName,
+    joinCode,
+    track: params.track,
+    leaderEmail: params.student.email,
+    memberEmails: [params.student.email],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const res = await db.collection('teams').insertOne(doc);
+  const teamId = res.insertedId.toString();
+  await db
+    .collection('students')
+    .updateOne({ email: params.student.email }, { $set: { teamId } });
+
+  const created = await getTeamById(teamId);
+  if (!created) throw new Error('Failed to create team.');
+  return created;
+}
+
+export async function joinTeamByCode(params: {
+  joinCode: string;
+  student: StudentProfile;
+}): Promise<ClubTeam> {
+  const existingTeam = await getTeamForStudent(params.student.email);
+  if (existingTeam) {
+    throw new Error('You are already in a team. Leave your current team first.');
+  }
+
+  const cleanCode = params.joinCode.trim().toUpperCase();
+  if (!cleanCode) throw new Error('Enter a team join code.');
+
+  const db = await getClubDb();
+  const teamDoc = await db.collection('teams').findOne({ joinCode: cleanCode });
+  if (!teamDoc) {
+    throw new Error('Team code not found. Double check the code from your teammate.');
+  }
+
+  const settings = await getClubSettings();
+  const currentMembers = Array.isArray(teamDoc.memberEmails)
+    ? teamDoc.memberEmails.map((e) => String(e).toLowerCase())
+    : [];
+  if (currentMembers.length >= settings.maxTeamSize) {
+    throw new Error(
+      `This team is already full (max ${settings.maxTeamSize} member${settings.maxTeamSize === 1 ? '' : 's'} allowed).`
+    );
+  }
+
+  await db.collection('teams').updateOne(
+    { _id: teamDoc._id },
+    {
+      $addToSet: { memberEmails: params.student.email },
+      $set: { updatedAt: new Date() },
+    }
+  );
+  const teamId = teamDoc._id.toString();
+  await db
+    .collection('students')
+    .updateOne({ email: params.student.email }, { $set: { teamId } });
+
+  const updated = await getTeamById(teamId);
+  if (!updated) throw new Error('Failed to join team.');
+  return updated;
+}
+
+export async function removeMemberFromTeam(teamId: string, email: string): Promise<ClubTeam | null> {
+  if (!ObjectId.isValid(teamId)) return null;
+  const db = await getClubDb();
+  const oid = new ObjectId(teamId);
+  const teamDoc = await db.collection('teams').findOne({ _id: oid });
+  if (!teamDoc) return null;
+
+  const cleanEmail = email.trim().toLowerCase();
+  const remaining = (Array.isArray(teamDoc.memberEmails) ? teamDoc.memberEmails : [])
+    .map((e) => String(e).toLowerCase())
+    .filter((e) => e !== cleanEmail);
+
+  await db.collection('students').updateOne({ email: cleanEmail }, { $set: { teamId: null } });
+
+  if (remaining.length === 0) {
+    await db.collection('teams').deleteOne({ _id: oid });
+    return null;
+  }
+
+  const nextLeader =
+    String(teamDoc.leaderEmail ?? '').toLowerCase() === cleanEmail
+      ? remaining[0]
+      : String(teamDoc.leaderEmail ?? '');
+
+  await db.collection('teams').updateOne(
+    { _id: oid },
+    {
+      $set: {
+        memberEmails: remaining,
+        leaderEmail: nextLeader,
+        updatedAt: new Date(),
+      },
+    }
+  );
+
+  return getTeamById(teamId);
+}
+
+export async function adminCreateOrUpdateTeam(raw: {
+  id?: string;
+  name?: string;
+  track?: NotesModuleKey;
+  addEmail?: string;
+  removeEmail?: string;
+}): Promise<ClubTeam | null> {
+  const db = await getClubDb();
+  if (!raw.id) {
+    const cleanName = (raw.name ?? '').trim().slice(0, 60);
+    if (cleanName.length < 2) throw new Error('Team name is required.');
+    const firstEmail = raw.addEmail ? parseBitMesraEmail(raw.addEmail)?.email : undefined;
+    if (raw.addEmail && !firstEmail) {
+      throw new Error('Member email must follow btechXXX.2X@bitmesra.ac.in.');
+    }
+    if (firstEmail) {
+      const existing = await getTeamForStudent(firstEmail);
+      if (existing) throw new Error(`${firstEmail} is already in team "${existing.name}".`);
+    }
+    const now = new Date();
+    const doc = {
+      name: cleanName,
+      joinCode: generateTeamJoinCode(),
+      track: raw.track ?? 'control-systems',
+      leaderEmail: firstEmail ?? '',
+      memberEmails: firstEmail ? [firstEmail] : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    const res = await db.collection('teams').insertOne(doc);
+    const teamId = res.insertedId.toString();
+    if (firstEmail) {
+      await db.collection('students').updateOne({ email: firstEmail }, { $set: { teamId } });
+    }
+    return getTeamById(teamId);
+  }
+
+  if (!ObjectId.isValid(raw.id)) return null;
+  const oid = new ObjectId(raw.id);
+  const existing = await db.collection('teams').findOne({ _id: oid });
+  if (!existing) return null;
+
+  if (raw.removeEmail) {
+    return removeMemberFromTeam(raw.id, raw.removeEmail);
+  }
+
+  const patch: Record<string, unknown> = { updatedAt: new Date() };
+  if (typeof raw.name === 'string' && raw.name.trim().length >= 2) {
+    patch.name = raw.name.trim().slice(0, 60);
+  }
+  if (raw.track && isNotesModuleKey(raw.track)) {
+    patch.track = raw.track;
+  }
+
+  if (raw.addEmail) {
+    const parsed = parseBitMesraEmail(raw.addEmail);
+    if (!parsed) throw new Error('Member email must follow btechXXX.2X@bitmesra.ac.in.');
+    const otherTeam = await getTeamForStudent(parsed.email);
+    if (otherTeam && otherTeam.id !== raw.id) {
+      throw new Error(`${parsed.email} is already in team "${otherTeam.name}".`);
+    }
+    const settings = await getClubSettings();
+    const curMembers = Array.isArray(existing.memberEmails) ? existing.memberEmails : [];
+    if (curMembers.length >= settings.maxTeamSize && !curMembers.includes(parsed.email)) {
+      throw new Error(`Team already at max size (${settings.maxTeamSize}). Increase limit first.`);
+    }
+    await db.collection('teams').updateOne(
+      { _id: oid },
+      {
+        $addToSet: { memberEmails: parsed.email },
+        $set: {
+          ...patch,
+          ...(!existing.leaderEmail ? { leaderEmail: parsed.email } : {}),
+        },
+      }
+    );
+    await db.collection('students').updateOne({ email: parsed.email }, { $set: { teamId: raw.id } });
+  } else {
+    await db.collection('teams').updateOne({ _id: oid }, { $set: patch });
+  }
+
+  return getTeamById(raw.id);
+}
+
+export async function adminDeleteTeam(teamId: string): Promise<boolean> {
+  if (!ObjectId.isValid(teamId)) return false;
+  const db = await getClubDb();
+  const oid = new ObjectId(teamId);
+  const res = await db.collection('teams').deleteOne({ _id: oid });
+  if (res.deletedCount > 0) {
+    await db.collection('students').updateMany({ teamId }, { $set: { teamId: null } });
+    return true;
+  }
+  return false;
+}
+
+// ============================================================================
+// TASKS & SUBMISSIONS
+// ============================================================================
 export async function listAssignments(options?: {
   includeUnpublished?: boolean;
 }): Promise<ClubAssignment[]> {
@@ -231,11 +783,12 @@ export async function listAssignments(options?: {
 export async function createAssignment(raw: Record<string, unknown>): Promise<ClubAssignment> {
   const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 140) : '';
   if (!title) {
-    throw new Error('Assignment title is required.');
+    throw new Error('Task title is required.');
   }
   const moduleKey: NotesModuleKey = isNotesModuleKey(raw.moduleKey)
     ? raw.moduleKey
     : 'control-systems';
+  const taskMode: TaskMode = raw.taskMode === 'team' ? 'team' : 'individual';
   const description =
     typeof raw.description === 'string' ? raw.description.trim().slice(0, 2000) : '';
   const dueDate = typeof raw.dueDate === 'string' ? raw.dueDate.trim().slice(0, 40) : '';
@@ -252,6 +805,7 @@ export async function createAssignment(raw: Record<string, unknown>): Promise<Cl
   const doc = {
     title,
     moduleKey,
+    taskMode,
     description,
     dueDate,
     maxMarks,
@@ -276,6 +830,9 @@ export async function updateAssignment(
   }
   if (isNotesModuleKey(raw.moduleKey)) {
     patch.moduleKey = raw.moduleKey;
+  }
+  if (raw.taskMode === 'team' || raw.taskMode === 'individual') {
+    patch.taskMode = raw.taskMode;
   }
   if (typeof raw.description === 'string') {
     patch.description = raw.description.trim().slice(0, 2000);
@@ -314,14 +871,15 @@ export async function deleteAssignment(id: string): Promise<boolean> {
 }
 
 export async function listSubmissionsForStudent(
-  studentEmail: string
+  studentEmail: string,
+  teamId?: string | null
 ): Promise<AssignmentSubmission[]> {
   const db = await getClubDb();
-  const docs = await db
-    .collection('submissions')
-    .find({ studentEmail: studentEmail.trim().toLowerCase() })
-    .sort({ submittedAt: -1 })
-    .toArray();
+  const normalized = studentEmail.trim().toLowerCase();
+  const filter = teamId
+    ? { $or: [{ studentEmail: normalized }, { teamId }] }
+    : { studentEmail: normalized };
+  const docs = await db.collection('submissions').find(filter).sort({ submittedAt: -1 }).toArray();
   return docs.map(serializeSubmission);
 }
 
@@ -346,7 +904,7 @@ export async function upsertSubmission(params: {
   notes: string;
 }): Promise<AssignmentSubmission> {
   if (!ObjectId.isValid(params.assignmentId)) {
-    throw new Error('Invalid assignment ID.');
+    throw new Error('Invalid task ID.');
   }
   const safeUrl = sanitizeHttpUrl(params.submissionUrl, 500);
   if (!safeUrl) {
@@ -358,19 +916,38 @@ export async function upsertSubmission(params: {
     .collection('assignments')
     .findOne({ _id: new ObjectId(params.assignmentId), published: true });
   if (!assignment) {
-    throw new Error('Assignment not found or not currently published.');
+    throw new Error('Task not found or not currently published.');
+  }
+
+  let teamId: string | null = null;
+  let teamName = '';
+  const team = await getTeamForStudent(params.student.email);
+  if (assignment.taskMode === 'team') {
+    if (!team) {
+      throw new Error('This is a Team Task — create or join a team in your Profile tab first.');
+    }
+    teamId = team.id;
+    teamName = team.name;
+  } else if (team) {
+    teamId = team.id;
+    teamName = team.name;
   }
 
   const now = new Date();
   const safeNotes = params.notes.trim().slice(0, 1000);
 
+  const filter =
+    assignment.taskMode === 'team' && teamId
+      ? { assignmentId: params.assignmentId, teamId }
+      : { assignmentId: params.assignmentId, studentEmail: params.student.email };
+
   await db.collection('submissions').updateOne(
-    {
-      assignmentId: params.assignmentId,
-      studentEmail: params.student.email,
-    },
+    filter,
     {
       $set: {
+        teamId,
+        teamName,
+        studentEmail: params.student.email,
         studentRoll: params.student.roll,
         studentName: params.student.name,
         studentBatch: params.student.batch,
@@ -381,7 +958,6 @@ export async function upsertSubmission(params: {
       },
       $setOnInsert: {
         assignmentId: params.assignmentId,
-        studentEmail: params.student.email,
         score: null,
         feedback: '',
         reviewedAt: null,
@@ -390,10 +966,7 @@ export async function upsertSubmission(params: {
     { upsert: true }
   );
 
-  const doc = await db.collection('submissions').findOne({
-    assignmentId: params.assignmentId,
-    studentEmail: params.student.email,
-  });
+  const doc = await db.collection('submissions').findOne(filter);
   if (!doc) throw new Error('Failed to save submission.');
   return serializeSubmission(doc);
 }
@@ -684,7 +1257,6 @@ export async function removeCoAdmin(idOrEmail: string): Promise<boolean> {
 
   const email = String(doc.email ?? '').toLowerCase();
   if (getEnvCoAdminEmails().includes(email)) {
-    // Keep a deactivated tombstone so env default doesn't immediately re-enable it
     await db.collection('coadmins').updateOne({ _id: doc._id }, { $set: { active: false } });
     return true;
   }
@@ -693,20 +1265,8 @@ export async function removeCoAdmin(idOrEmail: string): Promise<boolean> {
   return res.deletedCount > 0;
 }
 
-export async function deleteStudentByEmail(email: string): Promise<boolean> {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return false;
-  const db = await getClubDb();
-  const res = await db.collection('students').deleteOne({ email: normalized });
-  if (res.deletedCount > 0) {
-    await db.collection('submissions').deleteMany({ studentEmail: normalized });
-    return true;
-  }
-  return false;
-}
-
 // ============================================================================
-// AUDIT LOGGING (PERSISTENT IN MONGODB ATLAS)
+// AUDIT LOGGING & ATLAS STORAGE METER
 // ============================================================================
 export async function logAdminAction(params: {
   actor: string;
@@ -756,3 +1316,28 @@ export async function listAuditLogs(limit = 200): Promise<AuditLogEntry[]> {
   }));
 }
 
+export async function getAtlasStorageStats(): Promise<AtlasStorageStats | null> {
+  if (!isMongoConfigured()) return null;
+  try {
+    const db = await getClubDb();
+    const stats = (await db.stats()) as {
+      dataSize?: number;
+      storageSize?: number;
+      indexSize?: number;
+      collections?: number;
+    };
+    const dataSizeBytes = Number(stats.dataSize ?? 0);
+    const storageSizeBytes = Number(stats.storageSize ?? 0);
+    const indexSizeBytes = Number(stats.indexSize ?? 0);
+    return {
+      dataSizeBytes,
+      storageSizeBytes,
+      indexSizeBytes,
+      totalUsedBytes: dataSizeBytes + indexSizeBytes,
+      limitBytes: 512 * 1024 * 1024,
+      collectionsCount: Number(stats.collections ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}

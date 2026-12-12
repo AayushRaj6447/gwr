@@ -1,6 +1,15 @@
 import type { NotesModuleKey } from './notesTypes';
 
 export type SubmissionStatus = 'submitted' | 'reviewed' | 'needs_revision';
+export type TaskMode = 'individual' | 'team';
+export type ForumChannel =
+  | 'general'
+  | 'task-doubts'
+  | 'kinematics'
+  | 'control-systems'
+  | 'processor-power'
+  | 'image-processing'
+  | 'team';
 
 export interface StudentProfile {
   id: string;
@@ -10,22 +19,25 @@ export interface StudentProfile {
   batchYear: number;
   name: string;
   avatarUrl: string;
+  googleAvatarUrl: string;
   branch: string;
   clubTrack: NotesModuleKey;
   githubUrl: string;
   linkedinUrl: string;
   phone: string;
   bio: string;
+  teamId: string | null;
   completedModules: NotesModuleKey[];
   role: 'student';
   createdAt: string;
   lastLoginAt: string;
 }
 
-export interface ClubAssignment {
+export interface ClubTask {
   id: string;
   title: string;
   moduleKey: NotesModuleKey;
+  taskMode: TaskMode;
   description: string;
   dueDate: string;
   maxMarks: number;
@@ -35,9 +47,14 @@ export interface ClubAssignment {
   updatedAt: string;
 }
 
-export interface AssignmentSubmission {
+/** Backwards-compatible alias */
+export type ClubAssignment = ClubTask;
+
+export interface TaskSubmission {
   id: string;
   assignmentId: string;
+  teamId: string | null;
+  teamName: string;
   studentEmail: string;
   studentRoll: string;
   studentName: string;
@@ -49,6 +66,46 @@ export interface AssignmentSubmission {
   feedback: string;
   submittedAt: string;
   reviewedAt: string | null;
+}
+
+/** Backwards-compatible alias */
+export type AssignmentSubmission = TaskSubmission;
+
+export interface ClubTeamMember {
+  email: string;
+  roll: string;
+  batch: string;
+  name: string;
+  avatarUrl: string;
+}
+
+export interface ClubTeam {
+  id: string;
+  name: string;
+  joinCode: string;
+  track: NotesModuleKey;
+  leaderEmail: string;
+  memberEmails: string[];
+  members: ClubTeamMember[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClubSettings {
+  restrictToRoster: boolean;
+  maxTeamSize: number;
+  allowStudentTeamCreation: boolean;
+  updatedAt: string;
+}
+
+export interface AllowedRollEntry {
+  id: string;
+  email: string;
+  roll: string;
+  batch: string;
+  note: string;
+  addedBy: string;
+  createdAt: string;
 }
 
 export interface CoAdminAccount {
@@ -75,6 +132,63 @@ export interface AuditLogEntry {
   ip: string;
   createdAt: string;
 }
+
+export interface ForumThread {
+  id: string;
+  title: string;
+  body: string;
+  codeSnippet: string;
+  channel: ForumChannel;
+  teamId: string | null;
+  taskId: string | null;
+  taskTitle: string;
+  authorEmail: string;
+  authorRoll: string;
+  authorBatch: string;
+  authorName: string;
+  authorAvatar: string;
+  authorRole: 'student' | 'coadmin' | 'superadmin';
+  resolved: boolean;
+  acceptedReplyId: string | null;
+  pinned: boolean;
+  locked: boolean;
+  replyCount: number;
+  createdAt: string;
+  lastActivityAt: string;
+}
+
+export interface ForumReply {
+  id: string;
+  threadId: string;
+  body: string;
+  codeSnippet: string;
+  authorEmail: string;
+  authorRoll: string;
+  authorBatch: string;
+  authorName: string;
+  authorAvatar: string;
+  authorRole: 'student' | 'coadmin' | 'superadmin';
+  createdAt: string;
+}
+
+export interface AtlasStorageStats {
+  dataSizeBytes: number;
+  storageSizeBytes: number;
+  indexSizeBytes: number;
+  totalUsedBytes: number;
+  limitBytes: number;
+  collectionsCount: number;
+}
+
+export const FORUM_CHANNELS: readonly { key: ForumChannel; label: string }[] = [
+  { key: 'general', label: 'General Club' },
+  { key: 'task-doubts', label: 'Task Doubts' },
+  { key: 'kinematics', label: 'Kinematics' },
+  { key: 'control-systems', label: 'Control Systems' },
+  { key: 'processor-power', label: 'Processor & Power' },
+  { key: 'image-processing', label: 'Image Processing' },
+  { key: 'team', label: 'My Team' },
+] as const;
 
 export const BIT_MESRA_BRANCHES = [
   'CSE',
@@ -115,4 +229,10 @@ export function parseBitMesraEmail(rawEmail: string): ParsedBitMesraEmail | null
     batch,
     batchYear: 2000 + Number(batch),
   };
+}
+
+export function buildBitMesraEmail(roll: string, batch: string): ParsedBitMesraEmail | null {
+  const cleanRoll = roll.trim().replace(/^btech/i, '');
+  const cleanBatch = batch.trim().replace(/^20/, '');
+  return parseBitMesraEmail(`btech${cleanRoll}.${cleanBatch}@bitmesra.ac.in`);
 }

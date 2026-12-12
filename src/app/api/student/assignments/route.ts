@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { verifySameOrigin } from '@/lib/adminAuth';
 import {
+  getClubSettings,
   getStudentByEmail,
+  getTeamForStudent,
   listAssignments,
   listSubmissionsForStudent,
   upsertSubmission,
@@ -22,16 +24,23 @@ export async function GET() {
   }
 
   try {
+    const [student, team, settings] = await Promise.all([
+      getStudentByEmail(session.email),
+      getTeamForStudent(session.email),
+      getClubSettings(),
+    ]);
+
     const [assignments, submissions] = await Promise.all([
       listAssignments({ includeUnpublished: false }),
-      listSubmissionsForStudent(session.email),
+      listSubmissionsForStudent(session.email, team?.id ?? student?.teamId ?? null),
     ]);
+
     return NextResponse.json(
-      { assignments, submissions },
+      { assignments, submissions, team, settings },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch {
-    return NextResponse.json({ error: 'Failed to load assignments.' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to load tasks.' }, { status: 500 });
   }
 }
 
@@ -78,7 +87,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ ok: true, submission }, { status: 200 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to submit assignment.';
+    const message = err instanceof Error ? err.message : 'Failed to submit task.';
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

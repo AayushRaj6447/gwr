@@ -14,8 +14,11 @@ import {
   EyeOff,
   FolderGit2,
   GraduationCap,
+  HardDrive,
   History,
+  Lock,
   LogOut,
+  MessageSquare,
   Pencil,
   Plus,
   Presentation,
@@ -26,21 +29,29 @@ import {
   Shield,
   ShieldCheck,
   Trash2,
+  Unlock,
+  UserCheck,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
 import { clearClientNotesCache } from './HandwrittenNotesSection';
+import { DoubtForumView } from './DoubtForumView';
 import type { AdminRole } from '@/lib/adminAuth';
 import {
   BIT_MESRA_BRANCHES,
+  type AllowedRollEntry,
   type AssignmentSubmission,
+  type AtlasStorageStats,
   type AuditLogEntry,
   type ClubAssignment,
+  type ClubSettings,
+  type ClubTeam,
   type CoAdminAccount,
   type StudentProfile,
   type SubmissionStatus,
+  type TaskMode,
 } from '@/lib/clubTypes';
 import {
   formatBytes,
@@ -72,9 +83,13 @@ interface AdminDashboardProps {
   initialSubmissions: AssignmentSubmission[];
   initialCoAdmins: CoAdminAccount[];
   initialAuditLogs: AuditLogEntry[];
+  initialSettings: ClubSettings;
+  initialAllowedRolls: AllowedRollEntry[];
+  initialTeams: ClubTeam[];
+  initialStorageStats: AtlasStorageStats | null;
 }
 
-type AdminTab = 'notes' | 'students' | 'assignments' | 'coadmins' | 'audit';
+type AdminTab = 'notes' | 'students' | 'roster' | 'assignments' | 'forum' | 'coadmins' | 'audit';
 
 interface DraftDeckFields {
   title: string;
@@ -186,6 +201,10 @@ export function AdminDashboard({
   initialSubmissions,
   initialCoAdmins,
   initialAuditLogs,
+  initialSettings,
+  initialAllowedRolls,
+  initialTeams,
+  initialStorageStats,
 }: AdminDashboardProps) {
   const isSuperAdmin = adminRole === 'superadmin';
   const router = useRouter();
@@ -234,6 +253,7 @@ export function AdminDashboard({
   const [savingAssignmentEdit, setSavingAssignmentEdit] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newModule, setNewModule] = useState<NotesModuleKey>('control-systems');
+  const [newTaskMode, setNewTaskMode] = useState<TaskMode>('individual');
   const [newDueDate, setNewDueDate] = useState('');
   const [newMaxMarks, setNewMaxMarks] = useState('100');
   const [newResourceUrl, setNewResourceUrl] = useState('');
@@ -244,6 +264,26 @@ export function AdminDashboard({
     text: string;
   } | null>(null);
   const [savingReviewId, setSavingReviewId] = useState<string | null>(null);
+
+  // Roster Allowlist, Club Settings, Teams & Atlas Storage state
+  const [clubSettings, setClubSettings] = useState<ClubSettings>(initialSettings);
+  const [allowedRolls, setAllowedRolls] = useState<AllowedRollEntry[]>(initialAllowedRolls);
+  const [teams, setTeams] = useState<ClubTeam[]>(initialTeams);
+  const [storageStats, setStorageStats] = useState<AtlasStorageStats | null>(initialStorageStats);
+  const [rollInput, setRollInput] = useState('');
+  const [rollBatchInput, setRollBatchInput] = useState('25');
+  const [rollNoteInput, setRollNoteInput] = useState('');
+  const [bulkRollsInput, setBulkRollsInput] = useState('');
+  const [savingRoster, setSavingRoster] = useState(false);
+  const [rosterMsg, setRosterMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const [newTeamName, setNewTeamName] = useState('');
+  const [newTeamTrack, setNewTeamTrack] = useState<NotesModuleKey>('kinematics');
+  const [newTeamLeaderEmail, setNewTeamLeaderEmail] = useState('');
+  const [addMemberInputs, setAddMemberInputs] = useState<Record<string, string>>({});
+  const [savingTeam, setSavingTeam] = useState(false);
+  const [teamMsg, setTeamMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   // Co-Admins state (Super Admin only)
   const [coAdmins, setCoAdmins] = useState<CoAdminAccount[]>(initialCoAdmins);
@@ -524,6 +564,7 @@ export function AdminDashboard({
           id: editingAssignment.id,
           title: editingAssignment.title,
           moduleKey: editingAssignment.moduleKey,
+          taskMode: editingAssignment.taskMode,
           dueDate: editingAssignment.dueDate,
           maxMarks: editingAssignment.maxMarks,
           resourceUrl: editingAssignment.resourceUrl,
@@ -592,6 +633,7 @@ export function AdminDashboard({
         body: JSON.stringify({
           title: newTitle.trim(),
           moduleKey: newModule,
+          taskMode: newTaskMode,
           dueDate: newDueDate.trim(),
           maxMarks: Number(newMaxMarks) || 100,
           resourceUrl: newResourceUrl.trim(),
@@ -677,6 +719,227 @@ export function AdminDashboard({
       setAssignmentMsg({ kind: 'error', text: 'Network error while saving review.' });
     } finally {
       setSavingReviewId(null);
+    }
+  };
+
+  const handleRefreshRosterAndStorage = async () => {
+    setSavingRoster(true);
+    setRosterMsg(null);
+    try {
+      const [rosterRes, teamsRes] = await Promise.all([
+        fetch('/api/admin/roster', { cache: 'no-store' }),
+        fetch('/api/admin/teams', { cache: 'no-store' }),
+      ]);
+      if (rosterRes.ok) {
+        const rd = (await rosterRes.json()) as {
+          settings?: ClubSettings;
+          allowedRolls?: AllowedRollEntry[];
+          storageStats?: AtlasStorageStats | null;
+        };
+        if (rd.settings) setClubSettings(rd.settings);
+        if (Array.isArray(rd.allowedRolls)) setAllowedRolls(rd.allowedRolls);
+        if (rd.storageStats !== undefined) setStorageStats(rd.storageStats);
+      }
+      if (teamsRes.ok) {
+        const td = (await teamsRes.json()) as { teams?: ClubTeam[] };
+        if (Array.isArray(td.teams)) setTeams(td.teams);
+      }
+    } finally {
+      setSavingRoster(false);
+    }
+  };
+
+  const handleUpdateClubSettings = async (patch: Partial<ClubSettings>) => {
+    setSavingRoster(true);
+    setRosterMsg(null);
+    try {
+      const res = await fetch('/api/admin/roster', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json()) as { settings?: ClubSettings; error?: string };
+      if (!res.ok || !data.settings) {
+        setRosterMsg({ kind: 'error', text: data.error || 'Could not save club settings.' });
+        return;
+      }
+      setClubSettings(data.settings);
+      setRosterMsg({ kind: 'success', text: 'Club access & team settings updated.' });
+    } catch {
+      setRosterMsg({ kind: 'error', text: 'Network error while updating settings.' });
+    } finally {
+      setSavingRoster(false);
+    }
+  };
+
+  const handleAddAllowedRoll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rollInput.trim()) return;
+    setSavingRoster(true);
+    setRosterMsg(null);
+    try {
+      const res = await fetch('/api/admin/roster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roll: rollInput.trim(),
+          batch: rollBatchInput.trim() || '25',
+          note: rollNoteInput.trim(),
+        }),
+      });
+      const data = (await res.json()) as {
+        allowedRolls?: AllowedRollEntry[];
+        addedCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.allowedRolls) {
+        setRosterMsg({ kind: 'error', text: data.error || 'Could not add roll number.' });
+        return;
+      }
+      setAllowedRolls(data.allowedRolls);
+      setRollInput('');
+      setRollNoteInput('');
+      setRosterMsg({ kind: 'success', text: 'Roll number added to ROBOLUTION roster.' });
+    } finally {
+      setSavingRoster(false);
+    }
+  };
+
+  const handleBulkImportRolls = async () => {
+    if (!bulkRollsInput.trim()) return;
+    setSavingRoster(true);
+    setRosterMsg(null);
+    try {
+      const res = await fetch('/api/admin/roster', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bulkText: bulkRollsInput,
+          defaultBatch: rollBatchInput.trim() || '25',
+        }),
+      });
+      const data = (await res.json()) as {
+        allowedRolls?: AllowedRollEntry[];
+        addedCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.allowedRolls) {
+        setRosterMsg({ kind: 'error', text: data.error || 'Bulk import failed.' });
+        return;
+      }
+      setAllowedRolls(data.allowedRolls);
+      setBulkRollsInput('');
+      setRosterMsg({
+        kind: 'success',
+        text: `Imported ${data.addedCount ?? 0} roll numbers into ROBOLUTION allowlist.`,
+      });
+    } finally {
+      setSavingRoster(false);
+    }
+  };
+
+  const handleDeleteAllowedRoll = async (entry: AllowedRollEntry) => {
+    setRosterMsg(null);
+    const res = await fetch(`/api/admin/roster?email=${encodeURIComponent(entry.email)}`, {
+      method: 'DELETE',
+    });
+    const data = (await res.json()) as { allowedRolls?: AllowedRollEntry[]; error?: string };
+    if (res.ok && data.allowedRolls) {
+      setAllowedRolls(data.allowedRolls);
+    } else {
+      setRosterMsg({ kind: 'error', text: data.error || 'Could not remove roll number.' });
+    }
+  };
+
+  const handleAdminCreateTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTeamName.trim() || !newTeamLeaderEmail.trim()) return;
+    setSavingTeam(true);
+    setTeamMsg(null);
+    try {
+      const res = await fetch('/api/admin/teams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'upsert',
+          name: newTeamName.trim(),
+          track: newTeamTrack,
+          leaderEmail: newTeamLeaderEmail.trim(),
+        }),
+      });
+      const data = (await res.json()) as { teams?: ClubTeam[]; error?: string };
+      if (!res.ok || !data.teams) {
+        setTeamMsg({ kind: 'error', text: data.error || 'Could not create team.' });
+        return;
+      }
+      setTeams(data.teams);
+      setNewTeamName('');
+      setNewTeamLeaderEmail('');
+      setTeamMsg({ kind: 'success', text: 'Team created successfully.' });
+    } finally {
+      setSavingTeam(false);
+    }
+  };
+
+  const handleAdminAddTeamMember = async (teamId: string) => {
+    const email = (addMemberInputs[teamId] ?? '').trim();
+    if (!email) return;
+    setSavingTeam(true);
+    setTeamMsg(null);
+    try {
+      const res = await fetch('/api/admin/teams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'addMember', teamId, memberEmail: email }),
+      });
+      const data = (await res.json()) as { teams?: ClubTeam[]; error?: string };
+      if (!res.ok || !data.teams) {
+        setTeamMsg({ kind: 'error', text: data.error || 'Could not add member to team.' });
+        return;
+      }
+      setTeams(data.teams);
+      setAddMemberInputs((prev) => ({ ...prev, [teamId]: '' }));
+    } finally {
+      setSavingTeam(false);
+    }
+  };
+
+  const handleAdminRemoveTeamMember = async (teamId: string, memberEmail: string) => {
+    setSavingTeam(true);
+    setTeamMsg(null);
+    try {
+      const res = await fetch('/api/admin/teams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'removeMember', teamId, memberEmail }),
+      });
+      const data = (await res.json()) as { teams?: ClubTeam[]; error?: string };
+      if (res.ok && data.teams) {
+        setTeams(data.teams);
+      } else {
+        setTeamMsg({ kind: 'error', text: data.error || 'Could not remove member.' });
+      }
+    } finally {
+      setSavingTeam(false);
+    }
+  };
+
+  const handleAdminDissolveTeam = async (teamId: string) => {
+    setSavingTeam(true);
+    setTeamMsg(null);
+    try {
+      const res = await fetch(`/api/admin/teams?teamId=${encodeURIComponent(teamId)}`, {
+        method: 'DELETE',
+      });
+      const data = (await res.json()) as { teams?: ClubTeam[]; error?: string };
+      if (res.ok && data.teams) {
+        setTeams(data.teams);
+        setTeamMsg({ kind: 'success', text: 'Team dissolved.' });
+      } else {
+        setTeamMsg({ kind: 'error', text: data.error || 'Could not dissolve team.' });
+      }
+    } finally {
+      setSavingTeam(false);
     }
   };
 
@@ -794,7 +1057,7 @@ export function AdminDashboard({
                   <span className="eyantra-mono font-semibold">{expiresAtIso}</span>.
                 </p>
               </div>
-              <div className="rounded-xl bg-[#221D19] border border-[#3A322B] px-4 py-3 text-[#F5F0E8] space-y-1 text-xs eyantra-mono">
+              <div className="rounded-xl bg-[#221D19] border border-[#3A322B] px-4 py-3 text-[#F5F0E8] space-y-1.5 text-xs eyantra-mono min-w-[270px]">
                 <div className="flex items-center gap-2 text-[#14B8A6]">
                   <ShieldCheck className="w-4 h-4" />
                   <span>HttpOnly HMAC Cookie Verified</span>
@@ -808,6 +1071,37 @@ export function AdminDashboard({
                     </strong>
                   </span>
                 </div>
+                {storageStats && (
+                  <div className="space-y-1 pt-0.5">
+                    <div className="flex items-center justify-between text-[10px] text-[#D6CFC7]">
+                      <span className="inline-flex items-center gap-1">
+                        <HardDrive className="w-3 h-3 text-[#14B8A6]" />
+                        Atlas M0 Storage
+                      </span>
+                      <span>
+                        {(storageStats.totalUsedBytes / (1024 * 1024)).toFixed(2)} /{' '}
+                        {Math.round(storageStats.limitBytes / (1024 * 1024))} MB
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[#3A322B] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          storageStats.totalUsedBytes / storageStats.limitBytes > 0.85
+                            ? 'bg-[#EF4444]'
+                            : storageStats.totalUsedBytes / storageStats.limitBytes > 0.65
+                              ? 'bg-[#F59E0B]'
+                              : 'bg-[#14B8A6]'
+                        }`}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(2, (storageStats.totalUsedBytes / storageStats.limitBytes) * 100)
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
                 <div className="text-[11px] text-[#A89F96]">
                   Rate Limiter: {upstashEnabled ? 'Upstash Redis' : 'Instance Memory'} · GitHub:{' '}
                   <span className={repoInfo.tokenConfigured ? 'text-[#14B8A6]' : 'text-[#F26419]'}>
@@ -851,6 +1145,21 @@ export function AdminDashboard({
 
             <button
               type="button"
+              onClick={() => setActiveTab('roster')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                activeTab === 'roster'
+                  ? 'bg-[#221D19] text-[#F5F0E8]'
+                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+              }`}
+            >
+              <UserCheck className="w-4 h-4 text-[#F26419]" />
+              <span>
+                Roster &amp; Teams ({allowedRolls.length} · {teams.length})
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('assignments')}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
                 activeTab === 'assignments'
@@ -860,8 +1169,21 @@ export function AdminDashboard({
             >
               <ClipboardList className="w-4 h-4 text-[#F26419]" />
               <span>
-                Assignments ({assignments.length}) &amp; Submissions ({submissions.length})
+                Tasks ({assignments.length}) &amp; Grading ({submissions.length})
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('forum')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                activeTab === 'forum'
+                  ? 'bg-[#221D19] text-[#F5F0E8]'
+                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4 text-[#0D9488]" />
+              <span>Doubt Forum</span>
             </button>
 
             {isSuperAdmin && (
@@ -1741,20 +2063,31 @@ export function AdminDashboard({
 
                   <div className="flex flex-col gap-1">
                     <label htmlFor="asg-mod" className="text-xs font-bold">
-                      Module Track
+                      Module Track &amp; Task Mode
                     </label>
-                    <select
-                      id="asg-mod"
-                      value={newModule}
-                      onChange={(e) => setNewModule(e.target.value as NotesModuleKey)}
-                      className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                    >
-                      {NOTES_MODULES.map((m) => (
-                        <option key={m.key} value={m.key}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        id="asg-mod"
+                        value={newModule}
+                        onChange={(e) => setNewModule(e.target.value as NotesModuleKey)}
+                        className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                      >
+                        {NOTES_MODULES.map((m) => (
+                          <option key={m.key} value={m.key}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="Task mode"
+                        value={newTaskMode}
+                        onChange={(e) => setNewTaskMode(e.target.value as TaskMode)}
+                        className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
+                      >
+                        <option value="individual">Individual Task</option>
+                        <option value="team">Team Task</option>
+                      </select>
+                    </div>
                   </div>
 
                   <div className="flex flex-col gap-1">
@@ -1854,6 +2187,15 @@ export function AdminDashboard({
                                 <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
                                   {modLabel}
                                 </span>
+                                <span
+                                  className={`eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                                    asg.taskMode === 'team'
+                                      ? 'bg-[#FFF3EB] text-[#F26419] border border-[#FED7AA]'
+                                      : 'bg-white text-[#57534E] border border-[#DED7CB]'
+                                  }`}
+                                >
+                                  {asg.taskMode === 'team' ? 'Team Task' : 'Individual'}
+                                </span>
                                 <span className="eyantra-mono text-[10px] font-bold text-[#0D9488]">
                                   {asg.maxMarks} PTS
                                 </span>
@@ -1936,22 +2278,37 @@ export function AdminDashboard({
                                   }
                                   className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
                                 />
-                                <select
-                                  value={editingAssignment.moduleKey}
-                                  onChange={(e) =>
-                                    setEditingAssignment({
-                                      ...editingAssignment,
-                                      moduleKey: e.target.value as NotesModuleKey,
-                                    })
-                                  }
-                                  className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                                >
-                                  {NOTES_MODULES.map((m) => (
-                                    <option key={m.key} value={m.key}>
-                                      {m.label}
-                                    </option>
-                                  ))}
-                                </select>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <select
+                                    value={editingAssignment.moduleKey}
+                                    onChange={(e) =>
+                                      setEditingAssignment({
+                                        ...editingAssignment,
+                                        moduleKey: e.target.value as NotesModuleKey,
+                                      })
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                                  >
+                                    {NOTES_MODULES.map((m) => (
+                                      <option key={m.key} value={m.key}>
+                                        {m.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={editingAssignment.taskMode ?? 'individual'}
+                                    onChange={(e) =>
+                                      setEditingAssignment({
+                                        ...editingAssignment,
+                                        taskMode: e.target.value as TaskMode,
+                                      })
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
+                                  >
+                                    <option value="individual">Individual Task</option>
+                                    <option value="team">Team Task</option>
+                                  </select>
+                                </div>
                                 <input
                                   type="date"
                                   value={editingAssignment.dueDate}
@@ -2045,6 +2402,11 @@ export function AdminDashboard({
                                           <span className="eyantra-mono text-[11px] font-bold text-[#F26419]">
                                             ({sub.studentRoll} · &apos;{sub.studentBatch})
                                           </span>
+                                          {sub.teamName && (
+                                            <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-[#FFF3EB] border border-[#FED7AA] eyantra-mono text-[10px] font-bold text-[#F26419]">
+                                              Team: {sub.teamName}
+                                            </span>
+                                          )}
                                           {sub.notes && (
                                             <p className="text-[11px] text-[#57534E] mt-0.5">
                                               Student note: {sub.notes}
@@ -2129,6 +2491,428 @@ export function AdminDashboard({
                 )}
               </section>
             </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 2B: ROBOLUTION ROSTER ALLOWLIST & TEAMS CONTROL            */}
+          {/* ============================================================== */}
+          {activeTab === 'roster' && (
+            <div className="space-y-6">
+              {/* Access & Team Size Policy Card */}
+              <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#F26419] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#F26419" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-3">
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold">
+                      ROBOLUTION Login Access &amp; Team Limits
+                    </h2>
+                    <p className="text-xs text-[#57534E]">
+                      Restrict student Google logins strictly to whitelisted ROBOLUTION roll numbers
+                      and control max students allowed per team. Student names auto-sync from Google.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingRoster || !mongoConfigured}
+                    onClick={() => void handleRefreshRosterAndStorage()}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${savingRoster ? 'animate-spin' : ''}`} />
+                    <span>Refresh Data</span>
+                  </button>
+                </div>
+
+                {rosterMsg && (
+                  <div
+                    role="status"
+                    className={`rounded-xl p-3 text-xs flex items-center gap-2 ${
+                      rosterMsg.kind === 'success'
+                        ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                        : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                    }`}
+                  >
+                    {rosterMsg.kind === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-[#E53935]" />
+                    )}
+                    <span>{rosterMsg.text}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#1C1917]">
+                        ROBOLUTION Roll Allowlist
+                      </span>
+                      {clubSettings.restrictToRoster ? (
+                        <Lock className="w-4 h-4 text-[#F26419]" />
+                      ) : (
+                        <Unlock className="w-4 h-4 text-[#0D9488]" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#57534E]">
+                      {clubSettings.restrictToRoster
+                        ? 'Strict Mode ON: only roll numbers listed below can sign in.'
+                        : 'Open Mode: any valid @bitmesra.ac.in student can sign in.'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={savingRoster || !mongoConfigured}
+                      onClick={() =>
+                        void handleUpdateClubSettings({
+                          restrictToRoster: !clubSettings.restrictToRoster,
+                        })
+                      }
+                      className={`w-full py-2 px-3 rounded-lg eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                        clubSettings.restrictToRoster
+                          ? 'bg-[#F26419] text-white'
+                          : 'bg-[#221D19] text-[#F5F0E8]'
+                      }`}
+                    >
+                      {clubSettings.restrictToRoster
+                        ? 'Roster Restriction: ON (Click to Unlock)'
+                        : 'Roster Restriction: OFF (Click to Restrict)'}
+                    </button>
+                  </div>
+
+                  <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-2">
+                    <span className="text-xs font-extrabold text-[#1C1917] block">
+                      Max Students Per Team
+                    </span>
+                    <p className="text-[11px] text-[#57534E]">
+                      Controls how many members can join each ROBOLUTION team (2 – 10).
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={2}
+                        max={10}
+                        value={clubSettings.maxTeamSize}
+                        onChange={(e) =>
+                          setClubSettings((prev) => ({
+                            ...prev,
+                            maxTeamSize: Math.max(2, Math.min(10, Number(e.target.value) || 4)),
+                          }))
+                        }
+                        className="w-20 min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs font-bold eyantra-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingRoster || !mongoConfigured}
+                        onClick={() =>
+                          void handleUpdateClubSettings({
+                            maxTeamSize: clubSettings.maxTeamSize,
+                          })
+                        }
+                        className="flex-1 py-2 px-3 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Save Team Limit
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-2">
+                    <span className="text-xs font-extrabold text-[#1C1917] block">
+                      Student Self-Team Creation
+                    </span>
+                    <p className="text-[11px] text-[#57534E]">
+                      {clubSettings.allowStudentTeamCreation
+                        ? 'Students can create & join teams from their Profile tab.'
+                        : 'Only Co-Admins/Super Admin can create teams right now.'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={savingRoster || !mongoConfigured}
+                      onClick={() =>
+                        void handleUpdateClubSettings({
+                          allowStudentTeamCreation: !clubSettings.allowStudentTeamCreation,
+                        })
+                      }
+                      className={`w-full py-2 px-3 rounded-lg eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                        clubSettings.allowStudentTeamCreation
+                          ? 'bg-[#0D9488] text-white'
+                          : 'bg-white border border-[#DED7CB] text-[#57534E]'
+                      }`}
+                    >
+                      {clubSettings.allowStudentTeamCreation
+                        ? 'Self-Creation: ALLOWED'
+                        : 'Self-Creation: ADMIN ONLY'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Add Single Roll + Bulk Import */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+                  <form
+                    onSubmit={handleAddAllowedRoll}
+                    className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-3"
+                  >
+                    <h3 className="text-xs font-extrabold uppercase eyantra-mono text-[#1C1917]">
+                      Whitelist Single Roll Number
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={rollInput}
+                        onChange={(e) => setRollInput(e.target.value)}
+                        placeholder="Roll or email (e.g. 10148)"
+                        className="sm:col-span-2 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                      />
+                      <input
+                        type="text"
+                        value={rollBatchInput}
+                        onChange={(e) => setRollBatchInput(e.target.value)}
+                        placeholder="Batch (25)"
+                        className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={rollNoteInput}
+                        onChange={(e) => setRollNoteInput(e.target.value)}
+                        placeholder="Optional note (e.g. Kinematics Core)"
+                        className="flex-1 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingRoster || !mongoConfigured}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#221D19] hover:bg-[#F26419] text-[#F5F0E8] text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Add Roll</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-2.5">
+                    <h3 className="text-xs font-extrabold uppercase eyantra-mono text-[#1C1917]">
+                      Bulk Import ROBOLUTION Rolls
+                    </h3>
+                    <textarea
+                      rows={2}
+                      value={bulkRollsInput}
+                      onChange={(e) => setBulkRollsInput(e.target.value)}
+                      placeholder="Paste roll numbers or emails separated by commas/newlines (uses Batch above if only roll numbers are given)..."
+                      className="w-full p-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingRoster || !bulkRollsInput.trim() || !mongoConfigured}
+                        onClick={() => void handleBulkImportRolls()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Import Rolls</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Allowed Rolls List */}
+                <div className="space-y-2">
+                  <div className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]">
+                    Whitelisted ROBOLUTION Members ({allowedRolls.length})
+                  </div>
+                  {allowedRolls.length === 0 ? (
+                    <p className="text-xs text-[#78716C] italic">
+                      No roll numbers whitelisted yet. Add your ROBOLUTION members above before
+                      enabling Strict Roster Mode.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+                      {allowedRolls.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-[#FAF7F2] border border-[#E7E1D6] px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="eyantra-mono font-bold text-[#1C1917] truncate">
+                              {entry.roll} · &apos;{entry.batch}
+                            </p>
+                            <p className="eyantra-mono text-[10px] text-[#78716C] truncate">
+                              {entry.email}
+                              {entry.note ? ` · ${entry.note}` : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteAllowedRoll(entry)}
+                            title={`Remove ${entry.email}`}
+                            className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#78716C] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Teams Management Card */}
+              <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#0D9488] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#0D9488" />
+                <div className="border-b border-[#EFEAE1] pb-3">
+                  <h2 className="text-base sm:text-lg font-extrabold">
+                    Club Teams ({teams.length}) · Max Size {clubSettings.maxTeamSize}
+                  </h2>
+                  <p className="text-xs text-[#57534E]">
+                    Create official project teams, assign or remove members, and inspect join codes.
+                  </p>
+                </div>
+
+                {teamMsg && (
+                  <div
+                    role="status"
+                    className={`rounded-xl p-3 text-xs flex items-center gap-2 ${
+                      teamMsg.kind === 'success'
+                        ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                        : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                    }`}
+                  >
+                    <span>{teamMsg.text}</span>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleAdminCreateTeam}
+                  className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-[#FAF7F2] border border-[#E7E1D6] rounded-xl p-3.5"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={newTeamName}
+                    onChange={(e) => setNewTeamName(e.target.value)}
+                    placeholder="Team Name (e.g. MechBots Alpha)"
+                    className="sm:col-span-4 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs font-semibold"
+                  />
+                  <select
+                    value={newTeamTrack}
+                    onChange={(e) => setNewTeamTrack(e.target.value as NotesModuleKey)}
+                    className="sm:col-span-3 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                  >
+                    {NOTES_MODULES.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="email"
+                    required
+                    value={newTeamLeaderEmail}
+                    onChange={(e) => setNewTeamLeaderEmail(e.target.value)}
+                    placeholder="Leader email (btech...@bitmesra.ac.in)"
+                    className="sm:col-span-3 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingTeam || !mongoConfigured}
+                    className="sm:col-span-2 min-h-[38px] px-3 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Create Team
+                  </button>
+                </form>
+
+                {teams.length === 0 ? (
+                  <p className="text-xs text-[#78716C] italic">No teams formed yet.</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {teams.map((tm) => (
+                      <article
+                        key={tm.id}
+                        className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2 border-b border-[#E7E1D6] pb-2">
+                          <div>
+                            <h3 className="text-sm font-extrabold text-[#1C1917]">{tm.name}</h3>
+                            <p className="eyantra-mono text-[10px] text-[#78716C]">
+                              Code: <strong className="text-[#F26419]">{tm.joinCode}</strong> ·{' '}
+                              {tm.members.length}/{clubSettings.maxTeamSize} members
+                            </p>
+                          </div>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => void handleAdminDissolveTeam(tm.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#78716C] hover:text-[#E53935] border border-[#DED7CB] eyantra-mono text-[10px] font-bold cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Dissolve</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {tm.members.map((m) => (
+                            <div
+                              key={m.email}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-white border border-[#E7E1D6] px-2.5 py-1.5 text-xs"
+                            >
+                              <span className="truncate font-medium">
+                                <strong>{m.name}</strong>{' '}
+                                <span className="eyantra-mono text-[10px] text-[#78716C]">
+                                  ({m.roll})
+                                </span>
+                                {tm.leaderEmail === m.email && (
+                                  <span className="ml-1.5 eyantra-mono text-[9px] font-bold text-[#0D9488] uppercase">
+                                    Leader
+                                  </span>
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleAdminRemoveTeamMember(tm.id, m.email)}
+                                className="text-[#78716C] hover:text-[#E53935] p-1 cursor-pointer"
+                                title="Remove member"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        {tm.members.length < clubSettings.maxTeamSize && (
+                          <div className="flex gap-2 pt-1">
+                            <input
+                              type="email"
+                              value={addMemberInputs[tm.id] ?? ''}
+                              onChange={(e) =>
+                                setAddMemberInputs((prev) => ({ ...prev, [tm.id]: e.target.value }))
+                              }
+                              placeholder="Add member email (btech...@bitmesra.ac.in)"
+                              className="flex-1 min-h-[34px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                            />
+                            <button
+                              type="button"
+                              disabled={savingTeam}
+                              onClick={() => void handleAdminAddTeamMember(tm.id)}
+                              className="px-3 py-1.5 rounded-lg bg-[#221D19] hover:bg-[#0D9488] text-[#F5F0E8] text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Add
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 3B: ATLAS DOUBT FORUM (MENTOR VIEW)                        */}
+          {/* ============================================================== */}
+          {activeTab === 'forum' && (
+            <section className="relative bg-white border border-[#E7E1D6] rounded-2xl overflow-hidden shadow-sm h-[680px] flex flex-col">
+              <DoubtForumView isAuthenticated isAdminViewer />
+            </section>
           )}
 
           {/* ============================================================== */}

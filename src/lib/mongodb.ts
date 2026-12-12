@@ -39,14 +39,19 @@ async function ensureIndexes(db: Db): Promise<void> {
   if (!globalThis.__gtr2MongoIndexesReady) {
     globalThis.__gtr2MongoIndexesReady = Promise.all([
       db.collection('students').createIndex({ email: 1 }, { unique: true }),
-      db.collection('students').createIndex({ roll: 1 }),
-      db.collection('students').createIndex({ batch: 1 }),
+      db.collection('students').createIndex({ roll: 1, batch: 1 }),
       db.collection('assignments').createIndex({ moduleKey: 1, createdAt: -1 }),
       db
         .collection('submissions')
         .createIndex({ assignmentId: 1, studentEmail: 1 }, { unique: true }),
-      db.collection('submissions').createIndex({ studentEmail: 1, submittedAt: -1 }),
+      db.collection('submissions').createIndex({ assignmentId: 1, teamId: 1 }),
       db.collection('coadmins').createIndex({ email: 1 }, { unique: true }),
+      db.collection('allowed_rolls').createIndex({ email: 1 }, { unique: true }),
+      db.collection('teams').createIndex({ joinCode: 1 }, { unique: true }),
+      db.collection('teams').createIndex({ memberEmails: 1 }),
+      db.collection('forum_threads').createIndex({ channel: 1, pinned: -1, lastActivityAt: -1 }),
+      db.collection('forum_threads').createIndex({ teamId: 1, lastActivityAt: -1 }),
+      db.collection('forum_replies').createIndex({ threadId: 1, createdAt: 1 }),
       db.collection('audit_logs').createIndex({ createdAt: -1 }),
     ])
       .then(() => undefined)
