@@ -46,6 +46,7 @@ async function ensureIndexes(db: Db): Promise<void> {
         .createIndex({ assignmentId: 1, studentEmail: 1 }, { unique: true }),
       db.collection('submissions').createIndex({ assignmentId: 1, teamId: 1 }),
       db.collection('coadmins').createIndex({ email: 1 }, { unique: true }),
+      db.collection('admin_profiles').createIndex({ actorKey: 1 }, { unique: true }),
       db.collection('allowed_rolls').createIndex({ email: 1 }, { unique: true }),
       db.collection('teams').createIndex({ joinCode: 1 }, { unique: true }),
       db.collection('teams').createIndex({ memberEmails: 1 }),

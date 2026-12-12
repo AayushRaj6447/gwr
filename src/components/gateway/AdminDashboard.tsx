@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -16,6 +16,7 @@ import {
   GraduationCap,
   HardDrive,
   History,
+  LayoutDashboard,
   Lock,
   LogOut,
   MessageSquare,
@@ -30,6 +31,7 @@ import {
   ShieldCheck,
   Trash2,
   Unlock,
+  User,
   UserCheck,
   UserPlus,
   Users,
@@ -38,9 +40,11 @@ import {
 import { CornerBrackets } from './CornerBrackets';
 import { clearClientNotesCache } from './HandwrittenNotesSection';
 import { DoubtForumView } from './DoubtForumView';
+import { AdminProfileView } from './AdminProfileView';
 import type { AdminRole } from '@/lib/adminAuth';
 import {
   BIT_MESRA_BRANCHES,
+  type AdminProfile,
   type AllowedRollEntry,
   type AssignmentSubmission,
   type AtlasStorageStats,
@@ -87,9 +91,31 @@ interface AdminDashboardProps {
   initialAllowedRolls: AllowedRollEntry[];
   initialTeams: ClubTeam[];
   initialStorageStats: AtlasStorageStats | null;
+  initialAdminProfile: AdminProfile;
 }
 
-type AdminTab = 'notes' | 'students' | 'roster' | 'assignments' | 'forum' | 'coadmins' | 'audit';
+type AdminTab =
+  | 'overview'
+  | 'notes'
+  | 'students'
+  | 'roster'
+  | 'assignments'
+  | 'forum'
+  | 'profile'
+  | 'coadmins'
+  | 'audit';
+
+const VALID_ADMIN_TABS = new Set<AdminTab>([
+  'overview',
+  'notes',
+  'students',
+  'roster',
+  'assignments',
+  'forum',
+  'profile',
+  'coadmins',
+  'audit',
+]);
 
 interface DraftDeckFields {
   title: string;
@@ -205,11 +231,64 @@ export function AdminDashboard({
   initialAllowedRolls,
   initialTeams,
   initialStorageStats,
+  initialAdminProfile,
 }: AdminDashboardProps) {
   const isSuperAdmin = adminRole === 'superadmin';
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
-  const [activeTab, setActiveTab] = useState<AdminTab>('notes');
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [adminProfile, setAdminProfile] = useState<AdminProfile>(initialAdminProfile);
+  const activeTabRef = useRef<AdminTab>('overview');
+
+  const navigateTab = useCallback(
+    (nextTab: AdminTab) => {
+      if (!isSuperAdmin && (nextTab === 'coadmins' || nextTab === 'audit')) return;
+      if (nextTab === activeTabRef.current) return;
+      activeTabRef.current = nextTab;
+      setActiveTab(nextTab);
+      if (typeof window !== 'undefined') {
+        window.history.pushState({ __gwrAdminTab: nextTab }, '', `#${nextTab}`);
+      }
+    },
+    [isSuperAdmin]
+  );
+
+  useEffect(() => {
+    const rawHash = window.location.hash.replace(/^#\/?/, '') as AdminTab;
+    const initialTab: AdminTab =
+      VALID_ADMIN_TABS.has(rawHash) &&
+      (isSuperAdmin || (rawHash !== 'coadmins' && rawHash !== 'audit'))
+        ? rawHash
+        : 'overview';
+    activeTabRef.current = initialTab;
+    window.history.replaceState(
+      { __gwrAdminTab: initialTab },
+      '',
+      `${window.location.pathname}#${initialTab}`
+    );
+    if (initialTab !== 'overview') {
+      Promise.resolve().then(() => setActiveTab(initialTab));
+    }
+
+    const onPopState = (e: PopStateEvent) => {
+      const stateTab = (e.state as { __gwrAdminTab?: AdminTab } | null)?.__gwrAdminTab;
+      const hashTab = window.location.hash.replace(/^#\/?/, '') as AdminTab;
+      const target =
+        stateTab && VALID_ADMIN_TABS.has(stateTab)
+          ? stateTab
+          : VALID_ADMIN_TABS.has(hashTab)
+            ? hashTab
+            : 'overview';
+      const safeTarget =
+        !isSuperAdmin && (target === 'coadmins' || target === 'audit') ? 'overview' : target;
+      activeTabRef.current = safeTarget;
+      setActiveTab(safeTarget);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isSuperAdmin]);
 
   // Notes state
   const [decks, setDecks] = useState<ResolvedNoteDeck[]>(initialDecks);
@@ -840,7 +919,7 @@ export function AdminDashboard({
 
   const handleDeleteAllowedRoll = async (entry: AllowedRollEntry) => {
     setRosterMsg(null);
-    const res = await fetch(`/api/admin/roster?email=${encodeURIComponent(entry.email)}`, {
+    const res = await fetch(`/api/admin/roster?id=${encodeURIComponent(entry.id)}`, {
       method: 'DELETE',
     });
     const data = (await res.json()) as { allowedRolls?: AllowedRollEntry[]; error?: string };
@@ -1011,221 +1090,407 @@ export function AdminDashboard({
     }
   };
 
+  const adminTabs: Array<{
+    id: AdminTab;
+    label: string;
+    shortLabel: string;
+    sub: string;
+    icon: typeof LayoutDashboard;
+  }> = [
+    {
+      id: 'overview',
+      label: 'Dashboard',
+      shortLabel: 'Home',
+      sub: 'Overview & Storage',
+      icon: LayoutDashboard,
+    },
+    {
+      id: 'notes',
+      label: 'Notes & PPTs',
+      shortLabel: 'Notes',
+      sub: `${decks.length} files`,
+      icon: Presentation,
+    },
+    {
+      id: 'students',
+      label: 'ROBOLUTION Cadets',
+      shortLabel: 'Cadets',
+      sub: `${allowedRolls.length} allowed · ${students.length} joined`,
+      icon: Users,
+    },
+    {
+      id: 'roster',
+      label: 'Teams',
+      shortLabel: 'Teams',
+      sub: `${teams.length} teams · max ${clubSettings.maxTeamSize}`,
+      icon: UserCheck,
+    },
+    {
+      id: 'assignments',
+      label: 'Tasks & Grading',
+      shortLabel: 'Tasks',
+      sub: `${assignments.length} tasks · ${submissions.length} subs`,
+      icon: ClipboardList,
+    },
+    {
+      id: 'forum',
+      label: 'Doubt Forum',
+      shortLabel: 'Forum',
+      sub: 'Mentor Q&A',
+      icon: MessageSquare,
+    },
+    ...(isSuperAdmin
+      ? [
+          {
+            id: 'coadmins' as AdminTab,
+            label: 'Co-Admins',
+            shortLabel: 'Co-Admins',
+            sub: `${coAdmins.filter((c) => c.active).length} active`,
+            icon: Shield,
+          },
+          {
+            id: 'audit' as AdminTab,
+            label: 'Activity Log',
+            shortLabel: 'Audit',
+            sub: `${auditLogs.length} events`,
+            icon: History,
+          },
+        ]
+      : []),
+    {
+      id: 'profile',
+      label: 'Admin Profile',
+      shortLabel: 'Profile',
+      sub: adminProfile.name || username,
+      icon: User,
+    },
+  ];
+
+  const activeTabMeta = adminTabs.find((t) => t.id === activeTab);
+
   return (
-    <div className="eyantra-bg min-h-screen w-full flex flex-col text-[#1C1917]">
-      <header className="h-[54px] shrink-0 bg-white/90 backdrop-blur border-b border-[#E7E1D6] px-4 sm:px-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+    <div className="eyantra-bg h-screen w-screen overflow-hidden flex flex-col text-[#1C1917]">
+      {/* Compact In-Theme Top Persistent Header */}
+      <header className="h-[40px] shrink-0 bg-white/95 backdrop-blur border-b border-[#E7E1D6] px-3 sm:px-5 flex items-center justify-between gap-2 z-30">
+        <div className="flex items-center gap-2 min-w-0">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#DED7CB] eyantra-mono text-xs font-bold text-[#1C1917] transition"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#DED7CB] eyantra-mono text-[10px] font-bold text-[#1C1917] transition shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5 text-[#F26419]" />
+            <ArrowLeft className="w-3 h-3 text-[#F26419]" />
             <span>Lab Home</span>
           </Link>
-          <span className="eyantra-mono text-xs font-bold text-[#1C1917] hidden sm:inline">
-            {isSuperAdmin ? 'SUPER ADMIN' : 'CO-ADMIN'} ·{' '}
-            <span className="text-[#0D9488]">{username}</span>
+          <span className="eyantra-mono text-[10px] font-bold tracking-[0.1em] uppercase text-[#0D9488] truncate hidden sm:inline">
+            {`${isSuperAdmin ? 'SUPER ADMIN' : 'CO-ADMIN'} // ${activeTabMeta?.label ?? 'Dashboard'}`}
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled={signingOut}
-          onClick={() => void handleLogout()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#221D19] hover:bg-[#E53935] text-[#F5F0E8] eyantra-mono text-xs font-bold transition cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>{signingOut ? 'Signing Out...' : 'Sign Out'}</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigateTab('profile')}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#F0FDFA] hover:bg-[#0D9488] text-[#0D9488] hover:text-white border border-[#99F6E4] eyantra-mono text-[9.5px] font-bold uppercase transition cursor-pointer"
+          >
+            <ShieldCheck className="w-3 h-3" />
+            <span className="max-w-[120px] truncate">{adminProfile.name || username}</span>
+          </button>
+          <button
+            type="button"
+            disabled={signingOut}
+            onClick={() => void handleLogout()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#221D19] hover:bg-[#E53935] text-[#F5F0E8] eyantra-mono text-[10px] font-bold transition cursor-pointer"
+          >
+            <LogOut className="w-3 h-3" />
+            <span>{signingOut ? 'Out...' : 'Sign Out'}</span>
+          </button>
+        </div>
       </header>
 
-      <main className="flex-1 p-4 sm:p-8">
-        <div className="max-w-5xl mx-auto space-y-6">
-          {/* Authenticated Hero */}
-          <section className="relative bg-white border border-[#E7E1D6] rounded-2xl p-6 shadow-sm">
-            <CornerBrackets color="#0D9488" />
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <span className="eyantra-mono text-[10px] font-bold tracking-[0.16em] uppercase text-[#0D9488]">
-                  {isSuperAdmin ? 'SUPER ADMIN' : 'CO-ADMIN'} · PRIVATE PORTAL · {portalPath}
-                </span>
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight mt-1">
-                  ROBOLUTION — Club Control Center
-                </h1>
-                <p className="text-xs sm:text-sm text-[#57534E] mt-1">
-                  Session expires at{' '}
-                  <span className="eyantra-mono font-semibold">{expiresAtIso}</span>.
-                </p>
-              </div>
-              <div className="rounded-xl bg-[#221D19] border border-[#3A322B] px-4 py-3 text-[#F5F0E8] space-y-1.5 text-xs eyantra-mono min-w-[270px]">
-                <div className="flex items-center gap-2 text-[#14B8A6]">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>HttpOnly HMAC Cookie Verified</span>
-                </div>
-                <div className="flex items-center gap-2 text-[11px] text-[#A89F96]">
-                  <Database className="w-3.5 h-3.5 text-[#F26419]" />
-                  <span>
-                    MongoDB Atlas:{' '}
-                    <strong className={mongoConfigured ? 'text-[#14B8A6]' : 'text-[#F26419]'}>
-                      {mongoConfigured ? 'Connected' : 'Not Configured'}
-                    </strong>
-                  </span>
-                </div>
-                {storageStats && (
-                  <div className="space-y-1 pt-0.5">
-                    <div className="flex items-center justify-between text-[10px] text-[#D6CFC7]">
-                      <span className="inline-flex items-center gap-1">
-                        <HardDrive className="w-3 h-3 text-[#14B8A6]" />
-                        Atlas M0 Storage
-                      </span>
-                      <span>
-                        {(storageStats.totalUsedBytes / (1024 * 1024)).toFixed(2)} /{' '}
-                        {Math.round(storageStats.limitBytes / (1024 * 1024))} MB
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-[#3A322B] overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${
-                          storageStats.totalUsedBytes / storageStats.limitBytes > 0.85
-                            ? 'bg-[#EF4444]'
-                            : storageStats.totalUsedBytes / storageStats.limitBytes > 0.65
-                              ? 'bg-[#F59E0B]'
-                              : 'bg-[#14B8A6]'
-                        }`}
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.max(2, (storageStats.totalUsedBytes / storageStats.limitBytes) * 100)
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-                <div className="text-[11px] text-[#A89F96]">
-                  Rate Limiter: {upstashEnabled ? 'Upstash Redis' : 'Instance Memory'} · GitHub:{' '}
-                  <span className={repoInfo.tokenConfigured ? 'text-[#14B8A6]' : 'text-[#F26419]'}>
-                    {repoInfo.tokenConfigured ? 'Connected' : 'Token Not Set'}
-                  </span>
-                </div>
-              </div>
+      {/* Workspace Body: Compact In-Theme Hover-Collapsible Left Vertical Taskbar + Main View */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Desktop Collapsible Left Vertical Sidebar (shrinks to icons when not hovered) */}
+        <aside
+          aria-label="Admin Portal sections"
+          onMouseEnter={() => setSidebarExpanded(true)}
+          onMouseLeave={() => setSidebarExpanded(false)}
+          onFocusCapture={() => setSidebarExpanded(true)}
+          onBlurCapture={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setSidebarExpanded(false);
+            }
+          }}
+          className={`hidden md:flex flex-col shrink-0 bg-white/95 backdrop-blur text-[#1C1917] border-r border-[#E7E1D6] transition-[width] duration-200 ease-out overflow-hidden z-20 select-none ${
+            sidebarExpanded ? 'w-[192px]' : 'w-[46px]'
+          }`}
+        >
+          <div className="px-2 py-2 border-b border-[#EFEAE1] flex items-center gap-2">
+            <div className="w-7 h-7 rounded-lg bg-[#F0FDFA] border border-[#0D9488]/30 flex items-center justify-center shrink-0">
+              <span className="eyantra-mono text-[10px] font-extrabold text-[#0D9488]">
+                {isSuperAdmin ? 'SA' : 'CA'}
+              </span>
             </div>
-          </section>
-
-          {/* Admin Section Tabs */}
-          <nav
-            aria-label="Admin Console Sections"
-            className="flex flex-wrap items-center gap-2 bg-white border border-[#E7E1D6] rounded-2xl p-2 shadow-sm"
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab('notes')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                activeTab === 'notes'
-                  ? 'bg-[#221D19] text-[#F5F0E8]'
-                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+            <div
+              className={`min-w-0 transition-opacity duration-150 ${
+                sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
-              <Presentation className="w-4 h-4 text-[#F26419]" />
-              <span>Notes &amp; PPTs ({decks.length})</span>
-            </button>
+              <p className="eyantra-mono text-[9px] font-bold tracking-[0.12em] uppercase text-[#0D9488] truncate">
+                ROBOLUTION OPS
+              </p>
+              <p className="text-[9.5px] text-[#78716C] truncate">
+                {isSuperAdmin ? 'Super Admin' : 'Co-Admin'}
+              </p>
+            </div>
+          </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('students')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                activeTab === 'students'
-                  ? 'bg-[#221D19] text-[#F5F0E8]'
-                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
-              }`}
-            >
-              <Users className="w-4 h-4 text-[#0D9488]" />
-              <span>BIT Mesra Students ({students.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('roster')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                activeTab === 'roster'
-                  ? 'bg-[#221D19] text-[#F5F0E8]'
-                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
-              }`}
-            >
-              <UserCheck className="w-4 h-4 text-[#F26419]" />
-              <span>
-                Roster &amp; Teams ({allowedRolls.length} · {teams.length})
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('assignments')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                activeTab === 'assignments'
-                  ? 'bg-[#221D19] text-[#F5F0E8]'
-                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
-              }`}
-            >
-              <ClipboardList className="w-4 h-4 text-[#F26419]" />
-              <span>
-                Tasks ({assignments.length}) &amp; Grading ({submissions.length})
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('forum')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                activeTab === 'forum'
-                  ? 'bg-[#221D19] text-[#F5F0E8]'
-                  : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
-              }`}
-            >
-              <MessageSquare className="w-4 h-4 text-[#0D9488]" />
-              <span>Doubt Forum</span>
-            </button>
-
-            {isSuperAdmin && (
-              <>
+          <nav className="flex-1 py-2 px-1.5 space-y-1 overflow-y-auto">
+            {adminTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
                 <button
+                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab('coadmins')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                    activeTab === 'coadmins'
-                      ? 'bg-[#221D19] text-[#F5F0E8]'
-                      : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+                  title={tab.label}
+                  onClick={() => navigateTab(tab.id)}
+                  className={`w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-left transition cursor-pointer relative ${
+                    isActive
+                      ? 'bg-[#FFF3EB] text-[#F26419] border border-[#F26419]/35 shadow-2xs'
+                      : 'text-[#57534E] border border-transparent hover:bg-[#FAF7F2] hover:text-[#1C1917]'
                   }`}
                 >
-                  <Shield className="w-4 h-4 text-[#0D9488]" />
-                  <span>Co-Admins ({coAdmins.filter((c) => c.active).length})</span>
+                  <div className="w-5 h-5 flex items-center justify-center shrink-0">
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  </div>
+                  <div
+                    className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                      sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                    }`}
+                  >
+                    <p className="text-[11px] font-bold leading-tight truncate">{tab.label}</p>
+                    <p
+                      className={`eyantra-mono text-[8.5px] leading-tight truncate ${
+                        isActive ? 'text-[#F26419]/80' : 'text-[#78716C]'
+                      }`}
+                    >
+                      {tab.sub}
+                    </p>
+                  </div>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('audit')}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                    activeTab === 'audit'
-                      ? 'bg-[#221D19] text-[#F5F0E8]'
-                      : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
-                  }`}
-                >
-                  <History className="w-4 h-4 text-[#F26419]" />
-                  <span>Activity Log ({auditLogs.length})</span>
-                </button>
-              </>
-            )}
+              );
+            })}
           </nav>
 
-          {!isSuperAdmin && (
-            <div className="rounded-xl bg-[#F0FDFA] border border-[#99F6E4] px-4 py-2.5 text-xs text-[#115E59] flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 shrink-0 text-[#0D9488]" />
-              <span>
-                Signed in as <strong>Co-Admin</strong>: you can edit Notes/PPTs, edit Student
-                profiles, and create/edit/grade Assignments. Permanent deletions, Co-Admin access,
-                and the Activity Log are restricted to Super Admin—all actions are logged.
-              </span>
-            </div>
-          )}
+          {/* Compact Admin Identity Footer inside Sidebar */}
+          <div className="p-1.5 border-t border-[#EFEAE1]">
+            <button
+              type="button"
+              onClick={() => navigateTab('profile')}
+              title={`${adminProfile.name || username} · Edit Profile`}
+              className="w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] transition cursor-pointer text-left"
+            >
+              <div className="w-6 h-6 rounded-md bg-[#FAF7F2] border border-[#DED7CB] overflow-hidden flex items-center justify-center shrink-0">
+                {adminProfile.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={adminProfile.avatarUrl}
+                    alt={adminProfile.name || username}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#0D9488]" aria-hidden="true" />
+                )}
+              </div>
+              <div
+                className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                  sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                <p className="text-[10px] font-bold text-[#1C1917] truncate">
+                  {adminProfile.name || username}
+                </p>
+                <p className="eyantra-mono text-[8.5px] text-[#78716C] truncate">
+                  {adminProfile.designation || (isSuperAdmin ? 'Super Admin' : 'Co-Admin')}
+                </p>
+              </div>
+            </button>
+          </div>
+        </aside>
+
+        {/* Active Admin Tab View */}
+        {activeTab === 'forum' ? (
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+            <DoubtForumView isAuthenticated isAdminViewer />
+          </div>
+        ) : (
+          <main className="flex-1 min-w-0 min-h-0 overflow-y-auto px-4 sm:px-7 py-5 sm:py-7">
+            <div className="max-w-5xl mx-auto space-y-6 pb-8">
+              {!isSuperAdmin && activeTab !== 'profile' && (
+                <div className="rounded-xl bg-[#F0FDFA] border border-[#99F6E4] px-4 py-2.5 text-xs text-[#115E59] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                  <span>
+                    Signed in as <strong>Co-Admin</strong>: you can edit Notes/PPTs, Student
+                    profiles, Roster/Teams, Tasks/Grading, and Forum answers. Permanent deletions and
+                    Co-Admin access are Super Admin only.
+                  </span>
+                </div>
+              )}
+
+              {/* ============================================================ */}
+              {/* TAB 0: ADMIN OVERVIEW DASHBOARD                              */}
+              {/* ============================================================ */}
+              {activeTab === 'overview' && (
+                <div className="space-y-6">
+                  <section className="relative bg-white border border-[#E7E1D6] rounded-2xl p-6 shadow-sm">
+                    <CornerBrackets color="#0D9488" />
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <span className="eyantra-mono text-[10px] font-bold tracking-[0.16em] uppercase text-[#0D9488]">
+                          {isSuperAdmin ? 'SUPER ADMIN' : 'CO-ADMIN'} · PRIVATE PORTAL ·{' '}
+                          {portalPath}
+                        </span>
+                        <h1 className="text-2xl sm:text-3xl font-black tracking-tight mt-1">
+                          Hello, <span className="text-[#F26419]">{adminProfile.name || username}</span>
+                        </h1>
+                        <p className="text-xs sm:text-sm text-[#57534E] mt-1">
+                          {adminProfile.designation || 'ROBOLUTION Club Control Center'} · Session
+                          expires <span className="eyantra-mono font-semibold">{expiresAtIso}</span>
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[#221D19] border border-[#3A322B] px-4 py-3 text-[#F5F0E8] space-y-1.5 text-xs eyantra-mono min-w-[270px]">
+                        <div className="flex items-center gap-2 text-[#14B8A6]">
+                          <ShieldCheck className="w-4 h-4" />
+                          <span>HttpOnly HMAC Cookie Verified</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-[#A89F96]">
+                          <Database className="w-3.5 h-3.5 text-[#F26419]" />
+                          <span>
+                            MongoDB Atlas:{' '}
+                            <strong
+                              className={mongoConfigured ? 'text-[#14B8A6]' : 'text-[#F26419]'}
+                            >
+                              {mongoConfigured ? 'Connected' : 'Not Configured'}
+                            </strong>
+                          </span>
+                        </div>
+                        {storageStats && (
+                          <div className="space-y-1 pt-0.5">
+                            <div className="flex items-center justify-between text-[10px] text-[#D6CFC7]">
+                              <span className="inline-flex items-center gap-1">
+                                <HardDrive className="w-3 h-3 text-[#14B8A6]" />
+                                Atlas M0 Storage
+                              </span>
+                              <span>
+                                {(storageStats.totalUsedBytes / (1024 * 1024)).toFixed(2)} /{' '}
+                                {Math.round(storageStats.limitBytes / (1024 * 1024))} MB
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-[#3A322B] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  storageStats.totalUsedBytes / storageStats.limitBytes > 0.85
+                                    ? 'bg-[#EF4444]'
+                                    : storageStats.totalUsedBytes / storageStats.limitBytes > 0.65
+                                      ? 'bg-[#F59E0B]'
+                                      : 'bg-[#14B8A6]'
+                                }`}
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    Math.max(
+                                      2,
+                                      (storageStats.totalUsedBytes / storageStats.limitBytes) * 100
+                                    )
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                        <div className="text-[11px] text-[#A89F96]">
+                          Rate Limiter: {upstashEnabled ? 'Upstash Redis' : 'Instance Memory'} ·
+                          GitHub:{' '}
+                          <span
+                            className={
+                              repoInfo.tokenConfigured ? 'text-[#14B8A6]' : 'text-[#F26419]'
+                            }
+                          >
+                            {repoInfo.tokenConfigured ? 'Connected' : 'Token Not Set'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {[
+                      {
+                        id: 'notes' as AdminTab,
+                        title: `Notes & PPTs (${decks.length})`,
+                        desc: 'Rename lecture decks, update order, or hide slides fetched from GitHub.',
+                        color: '#F26419',
+                      },
+                      {
+                        id: 'students' as AdminTab,
+                        title: `ROBOLUTION Cadets (${students.length})`,
+                        desc: 'Whitelist rolls/emails before login and manage cadet profiles.',
+                        color: '#0D9488',
+                      },
+                      {
+                        id: 'roster' as AdminTab,
+                        title: `Teams (${teams.length})`,
+                        desc: 'Control max team size, toggle teaming up, and manage club teams.',
+                        color: '#F26419',
+                      },
+                      {
+                        id: 'assignments' as AdminTab,
+                        title: `Tasks & Grading (${assignments.length})`,
+                        desc: 'Publish individual or team tasks and review member submissions.',
+                        color: '#0D9488',
+                      },
+                      {
+                        id: 'forum' as AdminTab,
+                        title: 'Doubt Forum',
+                        desc: 'Answer student doubts, accept solutions, and pin helpful threads.',
+                        color: '#F26419',
+                      },
+                      {
+                        id: 'profile' as AdminTab,
+                        title: 'Admin Profile',
+                        desc: 'Set your display name, role title, avatar photo, and mentor links.',
+                        color: '#0D9488',
+                      },
+                    ].map((card) => (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => navigateTab(card.id)}
+                        className="text-left bg-white hover:border-[#F26419]/60 border border-[#E7E1D6] rounded-2xl p-5 shadow-sm transition cursor-pointer space-y-1.5"
+                      >
+                        <h2
+                          className="text-sm font-extrabold"
+                          style={{ color: card.color }}
+                        >
+                          {card.title}
+                        </h2>
+                        <p className="text-xs text-[#57534E] leading-relaxed">{card.desc}</p>
+                      </button>
+                    ))}
+                  </section>
+                </div>
+              )}
+
+              {/* ============================================================ */}
+              {/* TAB: ADMIN PROFILE                                           */}
+              {/* ============================================================ */}
+              {activeTab === 'profile' && (
+                <AdminProfileView
+                  key={adminProfile.actorKey}
+                  profile={adminProfile}
+                  mongoConfigured={mongoConfigured}
+                  onProfileUpdated={setAdminProfile}
+                />
+              )}
 
           {/* ============================================================== */}
           {/* TAB 1: NOTES & PPT MANAGER                                     */}
@@ -1637,35 +1902,208 @@ export function AdminDashboard({
           )}
 
           {/* ============================================================== */}
-          {/* TAB 2: BIT MESRA STUDENTS ROSTER                               */}
+          {/* TAB 2: ROBOLUTION CADETS (PRE-LOGIN WHITELIST + PROFILES)      */}
           {/* ============================================================== */}
           {activeTab === 'students' && (
-            <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#0D9488] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-              <CornerBrackets color="#0D9488" />
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-4">
-                <div className="flex items-start gap-2.5">
-                  <GraduationCap className="w-5 h-5 text-[#0D9488] shrink-0 mt-0.5" />
+            <div className="space-y-6">
+              {/* Pre-Login Cadet Whitelist Control */}
+              <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#F26419] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#F26419" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-3">
                   <div>
                     <h2 className="text-base sm:text-lg font-extrabold">
-                      Registered BIT Mesra Students ({students.length})
+                      ROBOLUTION Cadet Login Whitelist ({allowedRolls.length})
                     </h2>
                     <p className="text-xs text-[#57534E]">
-                      Verified via Google OAuth (<code>btechXXXXX.2X@bitmesra.ac.in</code>) and
-                      stored in MongoDB Atlas.
+                      Only cadets whose roll number or <code className="eyantra-mono">@bitmesra.ac.in</code>{' '}
+                      email is whitelisted here can sign in via Google OAuth. Cadets are never
+                      auto-whitelisted on login.
                     </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={savingRoster || !mongoConfigured}
+                      onClick={() =>
+                        void handleUpdateClubSettings({
+                          restrictToRoster: !clubSettings.restrictToRoster,
+                        })
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                        clubSettings.restrictToRoster
+                          ? 'bg-[#F26419] text-white'
+                          : 'bg-[#221D19] text-[#F5F0E8]'
+                      }`}
+                    >
+                      {clubSettings.restrictToRoster ? (
+                        <Lock className="w-3.5 h-3.5" />
+                      ) : (
+                        <Unlock className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {clubSettings.restrictToRoster ? 'Whitelist Only: ON' : 'Whitelist Only: OFF'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingRoster || !mongoConfigured}
+                      onClick={() => void handleRefreshRosterAndStorage()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${savingRoster ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleRefreshStudents()}
-                  disabled={loadingStudents || !mongoConfigured}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingStudents ? 'animate-spin' : ''}`} />
-                  <span>Refresh Roster</span>
-                </button>
-              </div>
+                {rosterMsg && (
+                  <div
+                    role="status"
+                    className={`rounded-xl p-3 text-xs flex items-center gap-2 ${
+                      rosterMsg.kind === 'success'
+                        ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                        : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                    }`}
+                  >
+                    {rosterMsg.kind === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-[#E53935]" />
+                    )}
+                    <span>{rosterMsg.text}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <form
+                    onSubmit={handleAddAllowedRoll}
+                    className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-3"
+                  >
+                    <h3 className="text-xs font-extrabold uppercase eyantra-mono text-[#1C1917]">
+                      Whitelist Cadet Roll or Email
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={rollInput}
+                        onChange={(e) => setRollInput(e.target.value)}
+                        placeholder="Roll or email (e.g. 10148)"
+                        className="sm:col-span-2 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                      />
+                      <input
+                        type="text"
+                        value={rollBatchInput}
+                        onChange={(e) => setRollBatchInput(e.target.value)}
+                        placeholder="Batch (25)"
+                        className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={rollNoteInput}
+                        onChange={(e) => setRollNoteInput(e.target.value)}
+                        placeholder="Optional note (e.g. Kinematics Core)"
+                        className="flex-1 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingRoster || !mongoConfigured}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#221D19] hover:bg-[#F26419] text-[#F5F0E8] text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Whitelist</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-2.5">
+                    <h3 className="text-xs font-extrabold uppercase eyantra-mono text-[#1C1917]">
+                      Bulk Import Cadet Rolls / Emails
+                    </h3>
+                    <textarea
+                      rows={2}
+                      value={bulkRollsInput}
+                      onChange={(e) => setBulkRollsInput(e.target.value)}
+                      placeholder="Paste roll numbers or btechXXX.2X@bitmesra.ac.in emails separated by commas/newlines..."
+                      className="w-full p-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={savingRoster || !bulkRollsInput.trim() || !mongoConfigured}
+                        onClick={() => void handleBulkImportRolls()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Import Cadets</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {allowedRolls.length === 0 ? (
+                  <p className="text-xs text-[#78716C] italic">
+                    No ROBOLUTION cadets whitelisted yet. Add allowed roll numbers or emails above.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-64 overflow-y-auto pr-1">
+                    {allowedRolls.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-[#FAF7F2] border border-[#E7E1D6] px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="eyantra-mono font-bold text-[#1C1917] truncate">
+                            {entry.roll} · &apos;{entry.batch}
+                          </p>
+                          <p className="eyantra-mono text-[10px] text-[#78716C] truncate">
+                            {entry.email}
+                            {entry.note ? ` · ${entry.note}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteAllowedRoll(entry)}
+                          title={`Remove ${entry.email} from whitelist`}
+                          className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#78716C] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Signed-In ROBOLUTION Cadets Directory */}
+              <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#0D9488] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <CornerBrackets color="#0D9488" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-4">
+                  <div className="flex items-start gap-2.5">
+                    <GraduationCap className="w-5 h-5 text-[#0D9488] shrink-0 mt-0.5" />
+                    <div>
+                      <h2 className="text-base sm:text-lg font-extrabold">
+                        Registered ROBOLUTION Cadets ({students.length})
+                      </h2>
+                      <p className="text-xs text-[#57534E]">
+                        Cadets who have signed in via Google OAuth (<code>btechXXXXX.2X@bitmesra.ac.in</code>)
+                        and synced with MongoDB Atlas.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshStudents()}
+                    disabled={loadingStudents || !mongoConfigured}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingStudents ? 'animate-spin' : ''}`} />
+                    <span>Refresh Cadets</span>
+                  </button>
+                </div>
 
               {!mongoConfigured ? (
                 <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-4 text-xs text-[#9A3412]">
@@ -1910,7 +2348,7 @@ export function AdminDashboard({
                       <table className="w-full text-left text-xs border-collapse min-w-[740px]">
                         <thead>
                           <tr className="border-b border-[#E7E1D6] eyantra-mono text-[10px] uppercase text-[#78716C]">
-                            <th className="py-2 pr-3">Student</th>
+                            <th className="py-2 pr-3">Cadet</th>
                             <th className="py-2 pr-3">Roll · Batch</th>
                             <th className="py-2 pr-3">Branch · Track</th>
                             <th className="py-2 pr-3">Modules</th>
@@ -1990,7 +2428,8 @@ export function AdminDashboard({
                   )}
                 </>
               )}
-            </section>
+              </section>
+            </div>
           )}
 
           {/* ============================================================== */}
@@ -2494,21 +2933,20 @@ export function AdminDashboard({
           )}
 
           {/* ============================================================== */}
-          {/* TAB 2B: ROBOLUTION ROSTER ALLOWLIST & TEAMS CONTROL            */}
+          {/* TAB 2B: TEAMS & TEAMING UP CONTROLS                            */}
           {/* ============================================================== */}
           {activeTab === 'roster' && (
             <div className="space-y-6">
-              {/* Access & Team Size Policy Card */}
+              {/* Team Size & Teaming Policy Card */}
               <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#F26419] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
                 <CornerBrackets color="#F26419" />
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-3">
                   <div>
                     <h2 className="text-base sm:text-lg font-extrabold">
-                      ROBOLUTION Login Access &amp; Team Limits
+                      Team Limits &amp; Student Teaming Up
                     </h2>
                     <p className="text-xs text-[#57534E]">
-                      Restrict student Google logins strictly to whitelisted ROBOLUTION roll numbers
-                      and control max students allowed per team. Student names auto-sync from Google.
+                      Control max cadets allowed per team and allow or pause student self-teaming.
                     </p>
                   </div>
                   <button
@@ -2518,7 +2956,7 @@ export function AdminDashboard({
                     className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${savingRoster ? 'animate-spin' : ''}`} />
-                    <span>Refresh Data</span>
+                    <span>Refresh Teams</span>
                   </button>
                 </div>
 
@@ -2540,46 +2978,10 @@ export function AdminDashboard({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#1C1917]">
-                        ROBOLUTION Roll Allowlist
-                      </span>
-                      {clubSettings.restrictToRoster ? (
-                        <Lock className="w-4 h-4 text-[#F26419]" />
-                      ) : (
-                        <Unlock className="w-4 h-4 text-[#0D9488]" />
-                      )}
-                    </div>
-                    <p className="text-[11px] text-[#57534E]">
-                      {clubSettings.restrictToRoster
-                        ? 'Strict Mode ON: only roll numbers listed below can sign in.'
-                        : 'Open Mode: any valid @bitmesra.ac.in student can sign in.'}
-                    </p>
-                    <button
-                      type="button"
-                      disabled={savingRoster || !mongoConfigured}
-                      onClick={() =>
-                        void handleUpdateClubSettings({
-                          restrictToRoster: !clubSettings.restrictToRoster,
-                        })
-                      }
-                      className={`w-full py-2 px-3 rounded-lg eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
-                        clubSettings.restrictToRoster
-                          ? 'bg-[#F26419] text-white'
-                          : 'bg-[#221D19] text-[#F5F0E8]'
-                      }`}
-                    >
-                      {clubSettings.restrictToRoster
-                        ? 'Roster Restriction: ON (Click to Unlock)'
-                        : 'Roster Restriction: OFF (Click to Restrict)'}
-                    </button>
-                  </div>
-
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-2">
                     <span className="text-xs font-extrabold text-[#1C1917] block">
-                      Max Students Per Team
+                      Max Cadets Per Team
                     </span>
                     <p className="text-[11px] text-[#57534E]">
                       Controls how many members can join each ROBOLUTION team (2 – 10).
@@ -2615,12 +3017,12 @@ export function AdminDashboard({
 
                   <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-2">
                     <span className="text-xs font-extrabold text-[#1C1917] block">
-                      Student Teaming Up
+                      Cadet Teaming Up
                     </span>
                     <p className="text-[11px] text-[#57534E]">
                       {clubSettings.allowStudentTeamCreation
-                        ? 'Students can create teams and join teammates via join code.'
-                        : 'Teaming up is currently paused for students; enable here when ready.'}
+                        ? 'Cadets can create teams and join teammates via join code.'
+                        : 'Teaming up is currently paused for cadets; enable here when ready.'}
                     </p>
                     <button
                       type="button"
@@ -2641,116 +3043,6 @@ export function AdminDashboard({
                         : 'Teaming Up: DISABLED'}
                     </button>
                   </div>
-                </div>
-
-                {/* Add Single Roll + Bulk Import */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
-                  <form
-                    onSubmit={handleAddAllowedRoll}
-                    className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-3"
-                  >
-                    <h3 className="text-xs font-extrabold uppercase eyantra-mono text-[#1C1917]">
-                      Whitelist Single Roll Number
-                    </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        required
-                        value={rollInput}
-                        onChange={(e) => setRollInput(e.target.value)}
-                        placeholder="Roll or email (e.g. 10148)"
-                        className="sm:col-span-2 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
-                      />
-                      <input
-                        type="text"
-                        value={rollBatchInput}
-                        onChange={(e) => setRollBatchInput(e.target.value)}
-                        placeholder="Batch (25)"
-                        className="min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
-                      />
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={rollNoteInput}
-                        onChange={(e) => setRollNoteInput(e.target.value)}
-                        placeholder="Optional note (e.g. Kinematics Core)"
-                        className="flex-1 min-h-[38px] px-3 rounded-lg bg-white border border-[#DED7CB] text-xs"
-                      />
-                      <button
-                        type="submit"
-                        disabled={savingRoster || !mongoConfigured}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#221D19] hover:bg-[#F26419] text-[#F5F0E8] text-xs font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>Add Roll</span>
-                      </button>
-                    </div>
-                  </form>
-
-                  <div className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-4 space-y-2.5">
-                    <h3 className="text-xs font-extrabold uppercase eyantra-mono text-[#1C1917]">
-                      Bulk Import ROBOLUTION Rolls
-                    </h3>
-                    <textarea
-                      rows={2}
-                      value={bulkRollsInput}
-                      onChange={(e) => setBulkRollsInput(e.target.value)}
-                      placeholder="Paste roll numbers or emails separated by commas/newlines (uses Batch above if only roll numbers are given)..."
-                      className="w-full p-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
-                    />
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        disabled={savingRoster || !bulkRollsInput.trim() || !mongoConfigured}
-                        onClick={() => void handleBulkImportRolls()}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Import Rolls</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Allowed Rolls List */}
-                <div className="space-y-2">
-                  <div className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]">
-                    Whitelisted ROBOLUTION Members ({allowedRolls.length})
-                  </div>
-                  {allowedRolls.length === 0 ? (
-                    <p className="text-xs text-[#78716C] italic">
-                      No roll numbers whitelisted yet. Add your ROBOLUTION members above before
-                      enabling Strict Roster Mode.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
-                      {allowedRolls.map((entry) => (
-                        <div
-                          key={entry.id}
-                          className="flex items-center justify-between gap-2 rounded-lg bg-[#FAF7F2] border border-[#E7E1D6] px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <p className="eyantra-mono font-bold text-[#1C1917] truncate">
-                              {entry.roll} · &apos;{entry.batch}
-                            </p>
-                            <p className="eyantra-mono text-[10px] text-[#78716C] truncate">
-                              {entry.email}
-                              {entry.note ? ` · ${entry.note}` : ''}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteAllowedRoll(entry)}
-                            title={`Remove ${entry.email}`}
-                            className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#78716C] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </section>
 
@@ -2907,13 +3199,8 @@ export function AdminDashboard({
           )}
 
           {/* ============================================================== */}
-          {/* TAB 3B: ATLAS DOUBT FORUM (MENTOR VIEW)                        */}
+          {/* TAB 3B: ATLAS DOUBT FORUM HANDLED FULL-HEIGHT ABOVE            */}
           {/* ============================================================== */}
-          {activeTab === 'forum' && (
-            <section className="relative bg-white border border-[#E7E1D6] rounded-2xl overflow-hidden shadow-sm h-[680px] flex flex-col">
-              <DoubtForumView isAuthenticated isAdminViewer />
-            </section>
-          )}
 
           {/* ============================================================== */}
           {/* TAB 4: CO-ADMINS MANAGEMENT (SUPER ADMIN ONLY)                 */}
@@ -3161,8 +3448,36 @@ export function AdminDashboard({
               )}
             </section>
           )}
-        </div>
-      </main>
+            </div>
+          </main>
+        )}
+      </div>
+
+      {/* Compact In-Theme Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile admin sections"
+        className="md:hidden shrink-0 bg-white/95 backdrop-blur text-[#1C1917] border-t border-[#E7E1D6] flex overflow-x-auto z-30"
+      >
+        {adminTabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => navigateTab(tab.id)}
+              className={`min-w-[66px] flex-1 py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition shrink-0 ${
+                isActive ? 'text-[#F26419] bg-[#FFF3EB]' : 'text-[#57534E]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="eyantra-mono text-[8.5px] font-bold truncate max-w-full">
+                {tab.shortLabel}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

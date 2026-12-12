@@ -3,6 +3,7 @@ import React from 'react';
 import { notFound } from 'next/navigation';
 import { getServerAdminSession, isAuthConfigured } from '@/lib/adminAuth';
 import {
+  getAdminProfile,
   getAtlasStorageStats,
   getClubSettings,
   listAllStudents,
@@ -14,6 +15,7 @@ import {
   listCoAdmins,
 } from '@/lib/clubStore';
 import type {
+  AdminProfile,
   AllowedRollEntry,
   AssignmentSubmission,
   AtlasStorageStats,
@@ -79,16 +81,17 @@ export default async function SecretAdminPortalPage({
   const mongoConfigured = isMongoConfigured();
 
   const defaultSettings: ClubSettings = {
-    restrictToRoster: false,
+    restrictToRoster: true,
     maxTeamSize: 4,
     allowStudentTeamCreation: false,
     updatedAt: new Date(0).toISOString(),
   };
 
-  const [notesState, repoInfo, initialCoAdmins, clubData] = await Promise.all([
+  const [notesState, repoInfo, initialCoAdmins, initialAdminProfile, clubData] = await Promise.all([
     loadNotesState({ fresh: true }),
     Promise.resolve(getNotesRepoInfo()),
     listCoAdmins().catch(() => [] as CoAdminAccount[]),
+    getAdminProfile(session),
     mongoConfigured
       ? Promise.all([
           listAllStudents().catch(() => [] as StudentProfile[]),
@@ -147,6 +150,7 @@ export default async function SecretAdminPortalPage({
       initialAllowedRolls={initialAllowedRolls}
       initialTeams={initialTeams}
       initialStorageStats={initialStorageStats}
+      initialAdminProfile={initialAdminProfile as AdminProfile}
     />
   );
 }

@@ -1,6 +1,5 @@
 import { getServerAdminSession } from './adminAuth';
-import { getStudentByEmail, getTeamForStudent } from './clubStore';
-import { parseBitMesraEmail } from './clubTypes';
+import { getAdminProfile, getStudentByEmail, getTeamForStudent } from './clubStore';
 import type { ForumActor } from './forumStore';
 import { getServerStudentSession } from './studentAuth';
 
@@ -11,18 +10,15 @@ import { getServerStudentSession } from './studentAuth';
 export async function resolveForumActor(): Promise<{ actor: ForumActor; isAdmin: boolean } | null> {
   const admin = await getServerAdminSession();
   if (admin) {
-    const parsed = admin.email ? parseBitMesraEmail(admin.email) : null;
+    const profile = await getAdminProfile(admin);
     return {
       isAdmin: true,
       actor: {
-        email: admin.email ?? admin.sub,
-        roll: parsed?.roll ?? (admin.role === 'superadmin' ? 'SUPER' : 'COADM'),
-        batch: parsed?.batch ?? '',
-        name:
-          admin.role === 'superadmin'
-            ? `Super Admin (${admin.sub})`
-            : `Co-Admin (${parsed?.roll ?? admin.sub})`,
-        avatarUrl: '',
+        email: profile.email || admin.sub,
+        roll: profile.roll,
+        batch: profile.batch,
+        name: profile.name,
+        avatarUrl: profile.avatarUrl,
         role: admin.role,
         teamId: null,
       },

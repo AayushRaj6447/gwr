@@ -122,6 +122,26 @@ export interface CoAdminAccount {
   lastLoginAt: string | null;
 }
 
+export interface AdminProfile {
+  actorKey: string;
+  role: 'superadmin' | 'coadmin';
+  username: string;
+  email: string;
+  roll: string;
+  batch: string;
+  name: string;
+  designation: string;
+  avatarUrl: string;
+  googleAvatarUrl: string;
+  branch: string;
+  clubTrack: NotesModuleKey;
+  githubUrl: string;
+  linkedinUrl: string;
+  phone: string;
+  bio: string;
+  updatedAt: string;
+}
+
 export interface AuditLogEntry {
   id: string;
   actor: string;

@@ -209,8 +209,8 @@ interface WorkspaceHistoryState {
 function formatAuthError(code?: string, attemptedEmail?: string): string | undefined {
   if (!code) return undefined;
   const emailHint = attemptedEmail ? ` (${attemptedEmail})` : '';
-  if (code === 'not_in_roster') {
-    return `Access restricted: your BIT Mesra roll number${emailHint} is not yet added to the ROBOLUTION member roster. Contact a ROBOLUTION Co-Admin or Super Admin to whitelist your roll number.`;
+  if (code === 'not_in_roster' || code === 'not_allowlisted') {
+    return `Access restricted: your BIT Mesra roll number${emailHint} is not yet whitelisted as a ROBOLUTION Cadet. Ask a ROBOLUTION Co-Admin or Super Admin to whitelist your roll/email before signing in.`;
   }
   if (code === 'invalid_domain') {
     return `Only official BIT Mesra student Google accounts matching btechXXXXX.2X@bitmesra.ac.in are allowed${emailHint}.`;

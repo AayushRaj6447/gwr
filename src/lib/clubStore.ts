@@ -4,6 +4,7 @@ import { getClubDb, isMongoConfigured } from './mongodb';
 import {
   BIT_MESRA_BRANCHES,
   parseBitMesraEmail,
+  type AdminProfile,
   type AllowedRollEntry,
   type AssignmentSubmission,
   type AtlasStorageStats,
@@ -192,25 +193,39 @@ export async function updateClubSettings(raw: Record<string, unknown>): Promise<
 
 async function ensureDefaultAllowedRollSeed(): Promise<void> {
   const db = await getClubDb();
-  const count = await db.collection('allowed_rolls').countDocuments();
-  if (count > 0) return;
+  const settingsDoc = await db
+    .collection('club_settings')
+    .findOne({ _id: 'global' as unknown as ObjectId });
+  if (settingsDoc?.rosterSeeded) return;
 
-  const parsed = parseBitMesraEmail(DEFAULT_SEED_EMAIL);
-  if (!parsed) return;
-  await db.collection('allowed_rolls').updateOne(
-    { email: parsed.email },
-    {
-      $setOnInsert: {
-        email: parsed.email,
-        roll: parsed.roll,
-        batch: parsed.batch,
-        note: 'Initial club seed',
-        addedBy: 'system',
-        createdAt: new Date(),
-      },
-    },
-    { upsert: true }
-  );
+  const count = await db.collection('allowed_rolls').countDocuments();
+  if (count === 0) {
+    const parsed = parseBitMesraEmail(DEFAULT_SEED_EMAIL);
+    if (parsed) {
+      await db.collection('allowed_rolls').updateOne(
+        { email: parsed.email },
+        {
+          $setOnInsert: {
+            email: parsed.email,
+            roll: parsed.roll,
+            batch: parsed.batch,
+            note: 'Initial club seed',
+            addedBy: 'system',
+            createdAt: new Date(),
+          },
+        },
+        { upsert: true }
+      );
+    }
+  }
+
+  await db
+    .collection('club_settings')
+    .updateOne(
+      { _id: 'global' as unknown as ObjectId },
+      { $set: { rosterSeeded: true } },
+      { upsert: true }
+    );
 }
 
 export async function listAllowedRolls(): Promise<AllowedRollEntry[]> {
@@ -1089,19 +1104,27 @@ export async function recordCoAdminLogin(params: {
   const db = await getClubDb();
   const now = new Date();
   const safeName = params.name.trim().slice(0, 100) || `Co-Admin ${params.roll}`;
+  const existing = await db.collection('coadmins').findOne({ email: params.email });
+  const hasCustomAvatar =
+    typeof existing?.avatarUrl === 'string' && existing.avatarUrl.startsWith('data:image/');
 
   await db.collection('coadmins').updateOne(
     { email: params.email },
     {
       $set: {
-        avatarUrl: params.avatarUrl,
+        googleAvatarUrl: params.avatarUrl,
         lastLoginAt: now,
-        ...(params.name.trim() ? { name: safeName } : {}),
+        ...(!hasCustomAvatar && !existing?.avatarUrl && params.avatarUrl
+          ? { avatarUrl: params.avatarUrl }
+          : {}),
+        ...(!existing?.name && params.name.trim() ? { name: safeName } : {}),
       },
       $setOnInsert: {
         email: params.email,
         roll: params.roll,
         batch: params.batch,
+        name: safeName,
+        avatarUrl: params.avatarUrl,
         active: true,
         addedBy: 'env-default',
         createdAt: now,
@@ -1343,4 +1366,145 @@ export async function getAtlasStorageStats(): Promise<AtlasStorageStats | null> 
   } catch {
     return null;
   }
+}
+
+// ============================================================================
+// ADMIN & CO-ADMIN PROFILES
+// ============================================================================
+function resolveAdminActorKey(session: {
+  sub: string;
+  role: 'superadmin' | 'coadmin';
+  email?: string;
+}): string {
+  if (session.role === 'coadmin' && session.email) {
+    return `coadmin:${session.email.trim().toLowerCase()}`;
+  }
+  return `superadmin:${session.sub.trim().toLowerCase()}`;
+}
+
+export async function getAdminProfile(session: {
+  sub: string;
+  role: 'superadmin' | 'coadmin';
+  email?: string;
+}): Promise<AdminProfile> {
+  const actorKey = resolveAdminActorKey(session);
+  const parsed = session.email ? parseBitMesraEmail(session.email) : null;
+  const fallback: AdminProfile = {
+    actorKey,
+    role: session.role,
+    username: session.sub,
+    email: parsed?.email ?? session.email ?? '',
+    roll: parsed?.roll ?? (session.role === 'superadmin' ? 'SUPER' : 'COADM'),
+    batch: parsed?.batch ?? '',
+    name:
+      session.role === 'superadmin'
+        ? session.sub === 'admin'
+          ? 'Super Admin'
+          : session.sub
+        : `Co-Admin (${parsed?.roll ?? session.sub})`,
+    designation: session.role === 'superadmin' ? 'Club Coordinator / Super Admin' : 'Club Co-Admin',
+    avatarUrl: '',
+    googleAvatarUrl: '',
+    branch: '',
+    clubTrack: 'control-systems',
+    githubUrl: '',
+    linkedinUrl: '',
+    phone: '',
+    bio: '',
+    updatedAt: new Date(0).toISOString(),
+  };
+
+  if (!isMongoConfigured()) return fallback;
+
+  const db = await getClubDb();
+  const [doc, coAdminDoc] = await Promise.all([
+    db.collection('admin_profiles').findOne({ actorKey }),
+    parsed?.email ? db.collection('coadmins').findOne({ email: parsed.email }) : Promise.resolve(null),
+  ]);
+
+  const googleAvatarUrl = String(
+    doc?.googleAvatarUrl ?? coAdminDoc?.googleAvatarUrl ?? coAdminDoc?.avatarUrl ?? ''
+  );
+
+  return {
+    actorKey,
+    role: session.role,
+    username: session.sub,
+    email: String(doc?.email ?? fallback.email),
+    roll: String(doc?.roll ?? coAdminDoc?.roll ?? fallback.roll),
+    batch: String(doc?.batch ?? coAdminDoc?.batch ?? fallback.batch),
+    name: String(doc?.name ?? coAdminDoc?.name ?? fallback.name),
+    designation: String(doc?.designation ?? fallback.designation),
+    avatarUrl: String(doc?.avatarUrl ?? coAdminDoc?.avatarUrl ?? fallback.avatarUrl),
+    googleAvatarUrl,
+    branch: String(doc?.branch ?? ''),
+    clubTrack: isNotesModuleKey(doc?.clubTrack) ? doc.clubTrack : 'control-systems',
+    githubUrl: String(doc?.githubUrl ?? ''),
+    linkedinUrl: String(doc?.linkedinUrl ?? ''),
+    phone: String(doc?.phone ?? ''),
+    bio: String(doc?.bio ?? ''),
+    updatedAt: doc?.updatedAt ? toIsoString(doc.updatedAt) : new Date().toISOString(),
+  };
+}
+
+export async function updateAdminProfile(
+  session: { sub: string; role: 'superadmin' | 'coadmin'; email?: string },
+  raw: Record<string, unknown>
+): Promise<AdminProfile> {
+  const db = await getClubDb();
+  const current = await getAdminProfile(session);
+  const now = new Date();
+  const updates: Record<string, unknown> = {
+    role: session.role,
+    username: session.sub,
+    email: current.email,
+    roll: current.roll,
+    batch: current.batch,
+    googleAvatarUrl: current.googleAvatarUrl,
+    updatedAt: now,
+  };
+
+  if (typeof raw.name === 'string') {
+    const clean = raw.name.trim().slice(0, 100);
+    if (clean.length >= 2) updates.name = clean;
+  }
+  if (typeof raw.designation === 'string') {
+    updates.designation = raw.designation.trim().slice(0, 80);
+  }
+  if (typeof raw.branch === 'string') {
+    const clean = raw.branch.trim().slice(0, 80);
+    if (!clean || (BIT_MESRA_BRANCHES as readonly string[]).includes(clean)) {
+      updates.branch = clean;
+    }
+  }
+  if (isNotesModuleKey(raw.clubTrack)) {
+    updates.clubTrack = raw.clubTrack;
+  }
+  if (raw.avatarUrl !== undefined) {
+    const safeAvatar = sanitizeAvatarUrl(raw.avatarUrl);
+    if (safeAvatar !== null) updates.avatarUrl = safeAvatar;
+  }
+  if (raw.githubUrl !== undefined) updates.githubUrl = sanitizeHttpUrl(raw.githubUrl);
+  if (raw.linkedinUrl !== undefined) updates.linkedinUrl = sanitizeHttpUrl(raw.linkedinUrl);
+  if (typeof raw.phone === 'string') {
+    updates.phone = raw.phone.trim().slice(0, 24);
+  }
+  if (typeof raw.bio === 'string') {
+    updates.bio = raw.bio.trim().slice(0, 500);
+  }
+
+  await db
+    .collection('admin_profiles')
+    .updateOne({ actorKey: current.actorKey }, { $set: updates }, { upsert: true });
+
+  if (session.role === 'coadmin' && current.email) {
+    const coPatch: Record<string, unknown> = {};
+    if (typeof updates.name === 'string') coPatch.name = updates.name;
+    if (typeof updates.avatarUrl === 'string') coPatch.avatarUrl = updates.avatarUrl;
+    if (Object.keys(coPatch).length > 0) {
+      await db.collection('coadmins').updateOne({ email: current.email }, { $set: coPatch });
+    }
+  }
+
+  return getAdminProfile(session);
 }

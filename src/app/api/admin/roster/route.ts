@@ -78,9 +78,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'MONGODB_URI is not configured.' }, { status: 503 });
   }
 
-  let body: { bulkText?: unknown; defaultBatch?: unknown; note?: unknown };
+  let body: {
+    roll?: unknown;
+    batch?: unknown;
+    bulkText?: unknown;
+    defaultBatch?: unknown;
+    note?: unknown;
+  };
   try {
     body = (await request.json()) as {
+      roll?: unknown;
+      batch?: unknown;
       bulkText?: unknown;
       defaultBatch?: unknown;
       note?: unknown;
@@ -89,8 +97,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
   }
 
-  const bulkText = typeof body.bulkText === 'string' ? body.bulkText : '';
-  const defaultBatch = typeof body.defaultBatch === 'string' ? body.defaultBatch.trim() : '25';
+  const singleRoll = typeof body.roll === 'string' ? body.roll.trim() : '';
+  const bulkText = typeof body.bulkText === 'string' ? body.bulkText : singleRoll;
+  const rawBatch =
+    typeof body.batch === 'string' && body.batch.trim()
+      ? body.batch.trim()
+      : typeof body.defaultBatch === 'string' && body.defaultBatch.trim()
+        ? body.defaultBatch.trim()
+        : '25';
+  const defaultBatch = rawBatch;
   const note = typeof body.note === 'string' ? body.note.trim() : '';
 
   const tokens = bulkText
@@ -131,7 +146,10 @@ export async function POST(request: Request) {
     ip: getRequestIp(request),
   });
 
-  return NextResponse.json({ ok: true, ...result }, { status: 201 });
+  return NextResponse.json(
+    { ok: true, addedCount: result.addedCount, list: result.list, allowedRolls: result.list },
+    { status: 201 }
+  );
 }
 
 export async function DELETE(request: Request) {
