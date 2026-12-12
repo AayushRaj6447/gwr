@@ -1,9 +1,10 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/adminAuth';
+import { createSessionToken, getRequestIp, SESSION_COOKIE_NAME } from '@/lib/adminAuth';
 import { parseBitMesraEmail } from '@/lib/clubTypes';
 import {
   isAuthorizedCoAdmin,
+  logAdminAction,
   recordCoAdminLogin,
   upsertStudentFromGoogle,
 } from '@/lib/clubStore';
@@ -148,6 +149,15 @@ export async function GET(request: Request) {
       const { token } = createSessionToken(parsed.email, {
         role: 'coadmin',
         email: parsed.email,
+      });
+
+      await logAdminAction({
+        actor: parsed.email,
+        actorRole: 'coadmin',
+        action: 'COADMIN_LOGIN',
+        target: 'portal-auth',
+        details: `Co-Admin Roll ${parsed.roll} ('${parsed.batch}) signed in via Google`,
+        ip: getRequestIp(request),
       });
 
       const response = NextResponse.redirect(`${origin}${stateData.portalPath}`);

@@ -6,10 +6,12 @@ import {
   listAllStudents,
   listAllSubmissions,
   listAssignments,
+  listAuditLogs,
   listCoAdmins,
 } from '@/lib/clubStore';
 import type {
   AssignmentSubmission,
+  AuditLogEntry,
   ClubAssignment,
   CoAdminAccount,
   StudentProfile,
@@ -77,15 +79,17 @@ export default async function SecretAdminPortalPage({
           listAllStudents().catch(() => []),
           listAssignments({ includeUnpublished: true }).catch(() => []),
           listAllSubmissions().catch(() => []),
+          session.role === 'superadmin' ? listAuditLogs(250).catch(() => []) : Promise.resolve([]),
         ])
-      : Promise.resolve([[], [], []] as [
+      : Promise.resolve([[], [], [], []] as [
           StudentProfile[],
           ClubAssignment[],
           AssignmentSubmission[],
+          AuditLogEntry[],
         ]),
   ]);
 
-  const [initialStudents, initialAssignments, initialSubmissions] = clubData;
+  const [initialStudents, initialAssignments, initialSubmissions, initialAuditLogs] = clubData;
 
   return (
     <AdminDashboard
@@ -104,6 +108,7 @@ export default async function SecretAdminPortalPage({
       initialAssignments={initialAssignments}
       initialSubmissions={initialSubmissions}
       initialCoAdmins={initialCoAdmins}
+      initialAuditLogs={initialAuditLogs}
     />
   );
 }

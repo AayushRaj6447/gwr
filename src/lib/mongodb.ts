@@ -47,6 +47,7 @@ async function ensureIndexes(db: Db): Promise<void> {
         .createIndex({ assignmentId: 1, studentEmail: 1 }, { unique: true }),
       db.collection('submissions').createIndex({ studentEmail: 1, submittedAt: -1 }),
       db.collection('coadmins').createIndex({ email: 1 }, { unique: true }),
+      db.collection('audit_logs').createIndex({ createdAt: -1 }),
     ])
       .then(() => undefined)
       .catch((err) => {

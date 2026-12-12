@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
-import { getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
+import { getRequestIp, getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
 import {
   createAssignment,
   deleteAssignment,
   listAllSubmissions,
   listAssignments,
+  logAdminAction,
   updateAssignment,
 } from '@/lib/clubStore';
 import { isMongoConfigured } from '@/lib/mongodb';
@@ -60,6 +61,14 @@ export async function POST(request: Request) {
 
   try {
     const assignment = await createAssignment(body);
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'ASSIGNMENT_CREATED',
+      target: assignment.title,
+      details: `Track: ${assignment.moduleKey} · Max Marks: ${assignment.maxMarks}${assignment.dueDate ? ` · Due: ${assignment.dueDate}` : ''}`,
+      ip: getRequestIp(request),
+    });
     return NextResponse.json({ ok: true, assignment }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to create assignment.';
@@ -96,6 +105,14 @@ export async function PATCH(request: Request) {
     if (!assignment) {
       return NextResponse.json({ error: 'Assignment not found.' }, { status: 404 });
     }
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'ASSIGNMENT_UPDATED',
+      target: assignment.title,
+      details: `Published: ${assignment.published ? 'Yes' : 'Draft'} · Track: ${assignment.moduleKey} · Max Marks: ${assignment.maxMarks}`,
+      ip: getRequestIp(request),
+    });
     return NextResponse.json({ ok: true, assignment }, { status: 200 });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to update assignment.';
@@ -110,6 +127,12 @@ export async function DELETE(request: Request) {
   const session = await getServerAdminSession();
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
+  }
+  if (session.role !== 'superadmin') {
+    return NextResponse.json(
+      { error: 'Only the Super Admin can delete assignments.' },
+      { status: 403 }
+    );
   }
   if (!isMongoConfigured()) {
     return NextResponse.json({ error: 'MONGODB_URI is not configured.' }, { status: 503 });
@@ -135,6 +158,14 @@ export async function DELETE(request: Request) {
     if (!deleted) {
       return NextResponse.json({ error: 'Assignment not found.' }, { status: 404 });
     }
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'ASSIGNMENT_DELETED',
+      target: id,
+      details: 'Permanently deleted assignment and its submissions',
+      ip: getRequestIp(request),
+    });
     return NextResponse.json({ ok: true }, { status: 200 });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to delete assignment.';

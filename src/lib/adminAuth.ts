@@ -132,6 +132,12 @@ export async function getServerAdminSession(): Promise<AdminSession | null> {
   return verifySessionToken(token);
 }
 
+export function getRequestIp(request: Request): string {
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) return xff.split(',')[0].trim();
+  return request.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
 export function verifySameOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   const host = request.headers.get('x-forwarded-host') || request.headers.get('host');

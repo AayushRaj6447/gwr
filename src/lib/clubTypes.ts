@@ -65,6 +65,17 @@ export interface CoAdminAccount {
   lastLoginAt: string | null;
 }
 
+export interface AuditLogEntry {
+  id: string;
+  actor: string;
+  actorRole: 'superadmin' | 'coadmin';
+  action: string;
+  target: string;
+  details: string;
+  ip: string;
+  createdAt: string;
+}
+
 export const BIT_MESRA_BRANCHES = [
   'CSE',
   'AIML',

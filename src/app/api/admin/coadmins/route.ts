@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
+import { getRequestIp, getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
 import {
   addOrActivateCoAdmin,
   listCoAdmins,
+  logAdminAction,
   removeCoAdmin,
   setCoAdminActiveByEmailOrId,
 } from '@/lib/clubStore';
@@ -62,6 +63,14 @@ export async function POST(request: Request) {
       name,
       addedBy: session.sub,
     });
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'COADMIN_ADDED',
+      target: coadmin.email,
+      details: `Added Co-Admin ${coadmin.name} (Roll ${coadmin.roll})`,
+      ip: getRequestIp(request),
+    });
     const coadmins = await listCoAdmins();
     return NextResponse.json({ ok: true, coadmin, coadmins }, { status: 201 });
   } catch (err) {
@@ -110,6 +119,14 @@ export async function PATCH(request: Request) {
     if (!coadmin) {
       return NextResponse.json({ error: 'Co-Admin not found.' }, { status: 404 });
     }
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'COADMIN_STATUS_CHANGED',
+      target: coadmin.email,
+      details: `Set status to ${coadmin.active ? 'Active' : 'Revoked'}`,
+      ip: getRequestIp(request),
+    });
     const coadmins = await listCoAdmins();
     return NextResponse.json({ ok: true, coadmin, coadmins }, { status: 200 });
   } catch (err) {
@@ -147,6 +164,14 @@ export async function DELETE(request: Request) {
     if (!removed) {
       return NextResponse.json({ error: 'Co-Admin not found.' }, { status: 404 });
     }
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'COADMIN_REMOVED',
+      target: id,
+      details: 'Removed or revoked Co-Admin access',
+      ip: getRequestIp(request),
+    });
     const coadmins = await listCoAdmins();
     return NextResponse.json({ ok: true, coadmins }, { status: 200 });
   } catch (err) {

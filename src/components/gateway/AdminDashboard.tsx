@@ -14,7 +14,9 @@ import {
   EyeOff,
   FolderGit2,
   GraduationCap,
+  History,
   LogOut,
+  Pencil,
   Plus,
   Presentation,
   RefreshCw,
@@ -26,16 +28,19 @@ import {
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
 import { clearClientNotesCache } from './HandwrittenNotesSection';
 import type { AdminRole } from '@/lib/adminAuth';
-import type {
-  AssignmentSubmission,
-  ClubAssignment,
-  CoAdminAccount,
-  StudentProfile,
-  SubmissionStatus,
+import {
+  BIT_MESRA_BRANCHES,
+  type AssignmentSubmission,
+  type AuditLogEntry,
+  type ClubAssignment,
+  type CoAdminAccount,
+  type StudentProfile,
+  type SubmissionStatus,
 } from '@/lib/clubTypes';
 import {
   formatBytes,
@@ -66,9 +71,10 @@ interface AdminDashboardProps {
   initialAssignments: ClubAssignment[];
   initialSubmissions: AssignmentSubmission[];
   initialCoAdmins: CoAdminAccount[];
+  initialAuditLogs: AuditLogEntry[];
 }
 
-type AdminTab = 'notes' | 'students' | 'assignments' | 'coadmins';
+type AdminTab = 'notes' | 'students' | 'assignments' | 'coadmins' | 'audit';
 
 interface DraftDeckFields {
   title: string;
@@ -179,6 +185,7 @@ export function AdminDashboard({
   initialAssignments,
   initialSubmissions,
   initialCoAdmins,
+  initialAuditLogs,
 }: AdminDashboardProps) {
   const isSuperAdmin = adminRole === 'superadmin';
   const router = useRouter();
@@ -205,11 +212,17 @@ export function AdminDashboard({
     text: string;
   } | null>(null);
 
-  // Students roster state
+  // Students roster & edit state
   const [students, setStudents] = useState<StudentProfile[]>(initialStudents);
   const [studentSearch, setStudentSearch] = useState('');
   const [batchFilter, setBatchFilter] = useState<string>('all');
   const [loadingStudents, setLoadingStudents] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<StudentProfile | null>(null);
+  const [savingStudent, setSavingStudent] = useState(false);
+  const [studentMsg, setStudentMsg] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Assignments & grading state
   const [assignments, setAssignments] = useState<ClubAssignment[]>(initialAssignments);
@@ -217,6 +230,8 @@ export function AdminDashboard({
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>(() =>
     toReviewDraftMap(initialSubmissions)
   );
+  const [editingAssignment, setEditingAssignment] = useState<ClubAssignment | null>(null);
+  const [savingAssignmentEdit, setSavingAssignmentEdit] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newModule, setNewModule] = useState<NotesModuleKey>('control-systems');
   const [newDueDate, setNewDueDate] = useState('');
@@ -239,6 +254,12 @@ export function AdminDashboard({
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  // Audit Log state (Super Admin only)
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(initialAuditLogs);
+  const [auditRoleFilter, setAuditRoleFilter] = useState<'all' | 'superadmin' | 'coadmin'>('all');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [loadingAudit, setLoadingAudit] = useState(false);
 
   const hasUnsavedChanges = useMemo(
     () => JSON.stringify(drafts) !== baselineJson,
@@ -285,6 +306,20 @@ export function AdminDashboard({
     }
     return counts;
   }, [submissions]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter((log) => {
+      if (auditRoleFilter !== 'all' && log.actorRole !== auditRoleFilter) return false;
+      if (!q) return true;
+      return (
+        log.actor.toLowerCase().includes(q) ||
+        log.action.toLowerCase().includes(q) ||
+        log.target.toLowerCase().includes(q) ||
+        log.details.toLowerCase().includes(q)
+      );
+    });
+  }, [auditLogs, auditRoleFilter, auditSearch]);
 
   const updateDraft = <K extends keyof DraftDeckFields>(
     id: string,
@@ -415,6 +450,117 @@ export function AdminDashboard({
       }
     } finally {
       setLoadingStudents(false);
+    }
+  };
+
+  const handleSaveStudentEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent) return;
+    setSavingStudent(true);
+    setStudentMsg(null);
+    try {
+      const res = await fetch('/api/admin/students', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: editingStudent.email,
+          name: editingStudent.name,
+          branch: editingStudent.branch,
+          clubTrack: editingStudent.clubTrack,
+          githubUrl: editingStudent.githubUrl,
+          linkedinUrl: editingStudent.linkedinUrl,
+          phone: editingStudent.phone,
+          bio: editingStudent.bio,
+          completedModules: editingStudent.completedModules,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        student?: StudentProfile;
+        error?: string;
+      };
+      if (!res.ok || !data.student) {
+        setStudentMsg({ kind: 'error', text: data.error || 'Could not update student.' });
+        return;
+      }
+      setStudents((prev) => prev.map((s) => (s.email === data.student!.email ? data.student! : s)));
+      setEditingStudent(null);
+      setStudentMsg({
+        kind: 'success',
+        text: `Updated ${data.student.name} (Roll ${data.student.roll}).`,
+      });
+    } catch {
+      setStudentMsg({ kind: 'error', text: 'Network error while updating student.' });
+    } finally {
+      setSavingStudent(false);
+    }
+  };
+
+  const handleDeleteStudent = async (st: StudentProfile) => {
+    setStudentMsg(null);
+    const res = await fetch(`/api/admin/students?email=${encodeURIComponent(st.email)}`, {
+      method: 'DELETE',
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    if (res.ok && data.ok) {
+      setStudents((prev) => prev.filter((s) => s.email !== st.email));
+      if (editingStudent?.email === st.email) setEditingStudent(null);
+      setStudentMsg({ kind: 'success', text: `Deleted student record ${st.email}.` });
+    } else {
+      setStudentMsg({ kind: 'error', text: data.error || 'Could not delete student.' });
+    }
+  };
+
+  const handleSaveAssignmentEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAssignment) return;
+    setSavingAssignmentEdit(true);
+    setAssignmentMsg(null);
+    try {
+      const res = await fetch('/api/admin/assignments', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingAssignment.id,
+          title: editingAssignment.title,
+          moduleKey: editingAssignment.moduleKey,
+          dueDate: editingAssignment.dueDate,
+          maxMarks: editingAssignment.maxMarks,
+          resourceUrl: editingAssignment.resourceUrl,
+          description: editingAssignment.description,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        assignment?: ClubAssignment;
+        error?: string;
+      };
+      if (!res.ok || !data.assignment) {
+        setAssignmentMsg({ kind: 'error', text: data.error || 'Failed to update assignment.' });
+        return;
+      }
+      setAssignments((prev) =>
+        prev.map((a) => (a.id === data.assignment!.id ? data.assignment! : a))
+      );
+      setEditingAssignment(null);
+      setAssignmentMsg({ kind: 'success', text: `Updated "${data.assignment.title}".` });
+    } catch {
+      setAssignmentMsg({ kind: 'error', text: 'Network error while updating assignment.' });
+    } finally {
+      setSavingAssignmentEdit(false);
+    }
+  };
+
+  const handleRefreshAuditLogs = async () => {
+    setLoadingAudit(true);
+    try {
+      const res = await fetch('/api/admin/audit', { cache: 'no-store' });
+      const data = (await res.json()) as { logs?: AuditLogEntry[] };
+      if (res.ok && Array.isArray(data.logs)) {
+        setAuditLogs(data.logs);
+      }
+    } finally {
+      setLoadingAudit(false);
     }
   };
 
@@ -719,20 +865,45 @@ export function AdminDashboard({
             </button>
 
             {isSuperAdmin && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('coadmins')}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
-                  activeTab === 'coadmins'
-                    ? 'bg-[#221D19] text-[#F5F0E8]'
-                    : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
-                }`}
-              >
-                <Shield className="w-4 h-4 text-[#0D9488]" />
-                <span>Co-Admins ({coAdmins.filter((c) => c.active).length})</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('coadmins')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                    activeTab === 'coadmins'
+                      ? 'bg-[#221D19] text-[#F5F0E8]'
+                      : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+                  }`}
+                >
+                  <Shield className="w-4 h-4 text-[#0D9488]" />
+                  <span>Co-Admins ({coAdmins.filter((c) => c.active).length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('audit')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                    activeTab === 'audit'
+                      ? 'bg-[#221D19] text-[#F5F0E8]'
+                      : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+                  }`}
+                >
+                  <History className="w-4 h-4 text-[#F26419]" />
+                  <span>Activity Log ({auditLogs.length})</span>
+                </button>
+              </>
             )}
           </nav>
+
+          {!isSuperAdmin && (
+            <div className="rounded-xl bg-[#F0FDFA] border border-[#99F6E4] px-4 py-2.5 text-xs text-[#115E59] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0 text-[#0D9488]" />
+              <span>
+                Signed in as <strong>Co-Admin</strong>: you can edit Notes/PPTs, edit Student
+                profiles, and create/edit/grade Assignments. Permanent deletions, Co-Admin access,
+                and the Activity Log are restricted to Super Admin—all actions are logged.
+              </span>
+            </div>
+          )}
 
           {/* ============================================================== */}
           {/* TAB 1: NOTES & PPT MANAGER                                     */}
@@ -1222,6 +1393,191 @@ export function AdminDashboard({
                     </div>
                   </div>
 
+                  {studentMsg && (
+                    <div
+                      role="status"
+                      className={`rounded-xl p-3 text-xs flex items-center gap-2 ${
+                        studentMsg.kind === 'success'
+                          ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                          : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                      }`}
+                    >
+                      {studentMsg.kind === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-[#E53935]" />
+                      )}
+                      <span>{studentMsg.text}</span>
+                    </div>
+                  )}
+
+                  {editingStudent && (
+                    <form
+                      onSubmit={handleSaveStudentEdit}
+                      className="rounded-xl bg-[#FAF7F2] border border-[#F26419] p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between border-b border-[#E7E1D6] pb-2">
+                        <div>
+                          <span className="eyantra-mono text-[10px] font-bold uppercase text-[#F26419]">
+                            Editing Student Profile
+                          </span>
+                          <div className="text-xs font-bold text-[#1C1917]">
+                            {editingStudent.email} (Roll {editingStudent.roll} · &apos;
+                            {editingStudent.batch})
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEditingStudent(null)}
+                          aria-label="Cancel student edit"
+                          className="p-1 rounded-lg bg-white border border-[#DED7CB] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-bold">Full Name</label>
+                          <input
+                            type="text"
+                            required
+                            value={editingStudent.name}
+                            onChange={(e) =>
+                              setEditingStudent({ ...editingStudent, name: e.target.value })
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                          />
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-bold">Branch</label>
+                          <select
+                            value={editingStudent.branch}
+                            onChange={(e) =>
+                              setEditingStudent({ ...editingStudent, branch: e.target.value })
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                          >
+                            <option value="">Select Branch</option>
+                            {BIT_MESRA_BRANCHES.map((b) => (
+                              <option key={b} value={b}>
+                                {b}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-bold">Club Track</label>
+                          <select
+                            value={editingStudent.clubTrack}
+                            onChange={(e) =>
+                              setEditingStudent({
+                                ...editingStudent,
+                                clubTrack: e.target.value as NotesModuleKey,
+                              })
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                          >
+                            {NOTES_MODULES.map((m) => (
+                              <option key={m.key} value={m.key}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-bold">Phone</label>
+                          <input
+                            type="text"
+                            value={editingStudent.phone}
+                            onChange={(e) =>
+                              setEditingStudent({ ...editingStudent, phone: e.target.value })
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs eyantra-mono"
+                          />
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-bold">GitHub URL</label>
+                          <input
+                            type="url"
+                            value={editingStudent.githubUrl}
+                            onChange={(e) =>
+                              setEditingStudent({ ...editingStudent, githubUrl: e.target.value })
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                          />
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-bold">LinkedIn URL</label>
+                          <input
+                            type="url"
+                            value={editingStudent.linkedinUrl}
+                            onChange={(e) =>
+                              setEditingStudent({ ...editingStudent, linkedinUrl: e.target.value })
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2 lg:col-span-3 flex flex-col gap-1">
+                          <label className="text-[11px] font-bold">Skills / Notes</label>
+                          <input
+                            type="text"
+                            value={editingStudent.bio}
+                            onChange={(e) =>
+                              setEditingStudent({ ...editingStudent, bio: e.target.value })
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DED7CB] text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="flex flex-wrap items-center gap-3">
+                          {NOTES_MODULES.map((m) => {
+                            const checked = editingStudent.completedModules.includes(m.key);
+                            return (
+                              <label
+                                key={m.key}
+                                className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const next = checked
+                                      ? editingStudent.completedModules.filter((k) => k !== m.key)
+                                      : [...editingStudent.completedModules, m.key];
+                                    setEditingStudent({
+                                      ...editingStudent,
+                                      completedModules: next,
+                                    });
+                                  }}
+                                  className="accent-[#0D9488]"
+                                />
+                                <span>{m.shortLabel}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={savingStudent}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#F26419] hover:bg-[#EA580C] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>{savingStudent ? 'Saving...' : 'Save Student'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   {filteredStudents.length === 0 ? (
                     <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-6 text-center text-xs text-[#78716C]">
                       No students found yet. Students will appear here as soon as they sign in with
@@ -1229,15 +1585,16 @@ export function AdminDashboard({
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse min-w-[680px]">
+                      <table className="w-full text-left text-xs border-collapse min-w-[740px]">
                         <thead>
                           <tr className="border-b border-[#E7E1D6] eyantra-mono text-[10px] uppercase text-[#78716C]">
                             <th className="py-2 pr-3">Student</th>
                             <th className="py-2 pr-3">Roll · Batch</th>
                             <th className="py-2 pr-3">Branch · Track</th>
+                            <th className="py-2 pr-3">Modules</th>
                             <th className="py-2 pr-3">Submissions</th>
-                            <th className="py-2 pr-3">Links</th>
-                            <th className="py-2">Last Login</th>
+                            <th className="py-2 pr-3">Last Login</th>
+                            <th className="py-2 text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#EFEAE1]">
@@ -1261,27 +1618,47 @@ export function AdminDashboard({
                                     st.clubTrack}
                                 </span>
                               </td>
+                              <td className="py-2.5 pr-3 eyantra-mono text-[11px] font-bold text-[#57534E]">
+                                {st.completedModules.length}/4
+                              </td>
                               <td className="py-2.5 pr-3 eyantra-mono font-bold text-[#0D9488]">
                                 {submissionsByEmail[st.email] || 0}
                               </td>
-                              <td className="py-2.5 pr-3">
-                                <div className="flex items-center gap-2">
-                                  {st.githubUrl ? (
+                              <td className="py-2.5 pr-3 eyantra-mono text-[11px] text-[#78716C]">
+                                {new Date(st.lastLoginAt).toLocaleDateString()}
+                              </td>
+                              <td className="py-2.5 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {st.githubUrl && (
                                     <a
                                       href={st.githubUrl}
                                       target="_blank"
                                       rel="noreferrer"
-                                      className="eyantra-mono text-[10px] font-bold text-[#0D9488] hover:underline"
+                                      className="px-2 py-1 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] eyantra-mono text-[10px] font-bold text-[#0D9488] hover:underline"
                                     >
-                                      GitHub
+                                      GH
                                     </a>
-                                  ) : (
-                                    <span className="text-[#A89F96]">—</span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingStudent(st)}
+                                    aria-label={`Edit ${st.name}`}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                  {isSuperAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteStudent(st)}
+                                      aria-label={`Delete ${st.name}`}
+                                      className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   )}
                                 </div>
-                              </td>
-                              <td className="py-2.5 eyantra-mono text-[11px] text-[#78716C]">
-                                {new Date(st.lastLoginAt).toLocaleDateString()}
                               </td>
                             </tr>
                           ))}
@@ -1497,6 +1874,15 @@ export function AdminDashboard({
                             <div className="flex items-center gap-2 shrink-0">
                               <button
                                 type="button"
+                                onClick={() => setEditingAssignment(asg)}
+                                aria-label={`Edit ${asg.title}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void handleTogglePublished(asg)}
                                 className={`px-2.5 py-1 rounded-lg border eyantra-mono text-[10px] font-bold cursor-pointer ${
                                   asg.published
@@ -1506,16 +1892,128 @@ export function AdminDashboard({
                               >
                                 {asg.published ? 'Published' : 'Draft'}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteAssignment(asg.id)}
-                                aria-label={`Delete ${asg.title}`}
-                                className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteAssignment(asg.id)}
+                                  aria-label={`Delete ${asg.title}`}
+                                  className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
+
+                          {editingAssignment?.id === asg.id && (
+                            <form
+                              onSubmit={handleSaveAssignmentEdit}
+                              className="rounded-lg bg-white border border-[#F26419] p-3 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="eyantra-mono text-[10px] font-bold uppercase text-[#F26419]">
+                                  Edit Assignment
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingAssignment(null)}
+                                  aria-label="Cancel assignment edit"
+                                  className="p-1 rounded border border-[#DED7CB] cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  required
+                                  value={editingAssignment.title}
+                                  onChange={(e) =>
+                                    setEditingAssignment({
+                                      ...editingAssignment,
+                                      title: e.target.value,
+                                    })
+                                  }
+                                  className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
+                                />
+                                <select
+                                  value={editingAssignment.moduleKey}
+                                  onChange={(e) =>
+                                    setEditingAssignment({
+                                      ...editingAssignment,
+                                      moduleKey: e.target.value as NotesModuleKey,
+                                    })
+                                  }
+                                  className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                                >
+                                  {NOTES_MODULES.map((m) => (
+                                    <option key={m.key} value={m.key}>
+                                      {m.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="date"
+                                  value={editingAssignment.dueDate}
+                                  onChange={(e) =>
+                                    setEditingAssignment({
+                                      ...editingAssignment,
+                                      dueDate: e.target.value,
+                                    })
+                                  }
+                                  className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
+                                />
+                                <div className="grid grid-cols-2 gap-2">
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={1000}
+                                    value={editingAssignment.maxMarks}
+                                    onChange={(e) =>
+                                      setEditingAssignment({
+                                        ...editingAssignment,
+                                        maxMarks: Number(e.target.value) || 100,
+                                      })
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
+                                  />
+                                  <input
+                                    type="url"
+                                    placeholder="Resource URL"
+                                    value={editingAssignment.resourceUrl}
+                                    onChange={(e) =>
+                                      setEditingAssignment({
+                                        ...editingAssignment,
+                                        resourceUrl: e.target.value,
+                                      })
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                                  />
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  value={editingAssignment.description}
+                                  onChange={(e) =>
+                                    setEditingAssignment({
+                                      ...editingAssignment,
+                                      description: e.target.value,
+                                    })
+                                  }
+                                  className="sm:col-span-2 p-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                                />
+                              </div>
+                              <div className="flex justify-end">
+                                <button
+                                  type="submit"
+                                  disabled={savingAssignmentEdit}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#F26419] hover:bg-[#EA580C] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  <Save className="w-3 h-3" />
+                                  <span>{savingAssignmentEdit ? 'Saving...' : 'Save'}</span>
+                                </button>
+                              </div>
+                            </form>
+                          )}
 
                           <div className="space-y-2">
                             <div className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]">
@@ -1753,6 +2251,130 @@ export function AdminDashboard({
                   </div>
                 ))}
               </div>
+            </section>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 5: CONSTANT ACTIVITY AUDIT LOG (SUPER ADMIN ONLY)          */}
+          {/* ============================================================== */}
+          {activeTab === 'audit' && isSuperAdmin && (
+            <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#F26419] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+              <CornerBrackets color="#F26419" />
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFEAE1] pb-3">
+                <div className="flex items-start gap-2.5">
+                  <History className="w-5 h-5 text-[#F26419] shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="text-base sm:text-lg font-extrabold">
+                      Admin &amp; Co-Admin Activity Audit Log
+                    </h2>
+                    <p className="text-xs text-[#57534E]">
+                      Persistent MongoDB Atlas record of logins, notes edits, student updates,
+                      assignment changes, and grading actions.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshAuditLogs()}
+                  disabled={loadingAudit || !mongoConfigured}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingAudit ? 'animate-spin' : ''}`} />
+                  <span>Refresh Log</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: 'all', label: `All (${auditLogs.length})` },
+                      { key: 'coadmin', label: 'Co-Admins' },
+                      { key: 'superadmin', label: 'Super Admin' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setAuditRoleFilter(item.key)}
+                      className={`px-2.5 py-1 rounded-lg eyantra-mono text-[11px] font-bold cursor-pointer ${
+                        auditRoleFilter === item.key
+                          ? 'bg-[#221D19] text-[#F5F0E8]'
+                          : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative sm:w-72">
+                  <Search className="w-3.5 h-3.5 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Filter by actor, action, target..."
+                    className="w-full min-h-[36px] pl-8 pr-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                  />
+                </div>
+              </div>
+
+              {filteredAuditLogs.length === 0 ? (
+                <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-6 text-center text-xs text-[#78716C]">
+                  No activity logged yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse min-w-[760px]">
+                    <thead>
+                      <tr className="border-b border-[#E7E1D6] eyantra-mono text-[10px] uppercase text-[#78716C]">
+                        <th className="py-2 pr-3">When</th>
+                        <th className="py-2 pr-3">Actor &amp; Role</th>
+                        <th className="py-2 pr-3">Action</th>
+                        <th className="py-2 pr-3">Target</th>
+                        <th className="py-2">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFEAE1]">
+                      {filteredAuditLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-[#FAF7F2]/60 align-top">
+                          <td className="py-2.5 pr-3 eyantra-mono text-[11px] text-[#78716C] whitespace-nowrap">
+                            {new Date(log.createdAt).toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-bold text-[#1C1917]">{log.actor}</div>
+                            <span
+                              className={`inline-block mt-0.5 eyantra-mono text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                log.actorRole === 'superadmin'
+                                  ? 'bg-[#221D19] text-[#F26419]'
+                                  : 'bg-[#F0FDFA] text-[#0D9488] border border-[#99F6E4]'
+                              }`}
+                            >
+                              {log.actorRole === 'superadmin' ? 'SUPER ADMIN' : 'CO-ADMIN'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 eyantra-mono text-[11px] font-bold text-[#1C1917]">
+                            {log.action}
+                          </td>
+                          <td className="py-2.5 pr-3 text-xs font-semibold text-[#57534E]">
+                            {log.target}
+                          </td>
+                          <td className="py-2.5 text-xs text-[#57534E]">
+                            <div>{log.details || '—'}</div>
+                            {log.ip && (
+                              <div className="eyantra-mono text-[10px] text-[#A89F96] mt-0.5">
+                                IP: {log.ip}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           )}
         </div>

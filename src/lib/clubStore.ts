@@ -4,6 +4,7 @@ import {
   BIT_MESRA_BRANCHES,
   parseBitMesraEmail,
   type AssignmentSubmission,
+  type AuditLogEntry,
   type ClubAssignment,
   type CoAdminAccount,
   type StudentProfile,
@@ -690,5 +691,68 @@ export async function removeCoAdmin(idOrEmail: string): Promise<boolean> {
 
   const res = await db.collection('coadmins').deleteOne({ _id: doc._id });
   return res.deletedCount > 0;
+}
+
+export async function deleteStudentByEmail(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  const db = await getClubDb();
+  const res = await db.collection('students').deleteOne({ email: normalized });
+  if (res.deletedCount > 0) {
+    await db.collection('submissions').deleteMany({ studentEmail: normalized });
+    return true;
+  }
+  return false;
+}
+
+// ============================================================================
+// AUDIT LOGGING (PERSISTENT IN MONGODB ATLAS)
+// ============================================================================
+export async function logAdminAction(params: {
+  actor: string;
+  actorRole: 'superadmin' | 'coadmin';
+  action: string;
+  target: string;
+  details?: string;
+  ip?: string;
+}): Promise<void> {
+  if (!isMongoConfigured()) return;
+  try {
+    const db = await getClubDb();
+    await db.collection('audit_logs').insertOne({
+      actor: params.actor.trim().slice(0, 140),
+      actorRole: params.actorRole,
+      action: params.action.trim().slice(0, 80),
+      target: params.target.trim().slice(0, 200),
+      details: (params.details ?? '').trim().slice(0, 600),
+      ip: (params.ip ?? '').trim().slice(0, 80),
+      createdAt: new Date(),
+    });
+  } catch {
+    // Never break an admin operation if audit logging fails
+  }
+}
+
+export async function listAuditLogs(limit = 200): Promise<AuditLogEntry[]> {
+  if (!isMongoConfigured()) return [];
+  const db = await getClubDb();
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  const docs = await db
+    .collection('audit_logs')
+    .find({})
+    .sort({ createdAt: -1 })
+    .limit(safeLimit)
+    .toArray();
+
+  return docs.map((doc) => ({
+    id: doc._id.toString(),
+    actor: String(doc.actor ?? ''),
+    actorRole: doc.actorRole === 'coadmin' ? 'coadmin' : 'superadmin',
+    action: String(doc.action ?? ''),
+    target: String(doc.target ?? ''),
+    details: String(doc.details ?? ''),
+    ip: String(doc.ip ?? ''),
+    createdAt: toIsoString(doc.createdAt),
+  }));
 }
 

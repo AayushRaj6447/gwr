@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
+import { getRequestIp, getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
+import { logAdminAction } from '@/lib/clubStore';
 import { getNotesRepoInfo, loadNotesState, saveNotesMetadata } from '@/lib/notesStore';
 
 export const dynamic = 'force-dynamic';
@@ -54,6 +55,14 @@ export async function PUT(request: Request) {
   try {
     const saved = await saveNotesMetadata(body.items as Record<string, unknown>);
     const state = await loadNotesState({ fresh: true });
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'NOTES_METADATA_UPDATED',
+      target: 'public/notes/metadata.json',
+      details: `Saved ${saved.count} deck metadata entries (${saved.savedTo}${saved.commitSha ? ` · ${saved.commitSha.slice(0, 7)}` : ''})`,
+      ip: getRequestIp(request),
+    });
     return NextResponse.json(
       {
         ok: true,

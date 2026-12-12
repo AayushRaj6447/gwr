@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
-import { reviewSubmission } from '@/lib/clubStore';
+import { getRequestIp, getServerAdminSession, verifySameOrigin } from '@/lib/adminAuth';
+import { logAdminAction, reviewSubmission } from '@/lib/clubStore';
 import { isMongoConfigured } from '@/lib/mongodb';
 
 export const dynamic = 'force-dynamic';
@@ -39,6 +39,14 @@ export async function PATCH(request: Request) {
     if (!submission) {
       return NextResponse.json({ error: 'Submission not found.' }, { status: 404 });
     }
+    await logAdminAction({
+      actor: session.sub,
+      actorRole: session.role,
+      action: 'SUBMISSION_GRADED',
+      target: `${submission.studentName} (${submission.studentRoll})`,
+      details: `Assignment: ${submission.assignmentId} · Status: ${submission.status} · Score: ${submission.score ?? '—'}${submission.feedback ? ` · Feedback: "${submission.feedback}"` : ''}`,
+      ip: getRequestIp(request),
+    });
     return NextResponse.json({ ok: true, submission }, { status: 200 });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to review submission.';

@@ -3,18 +3,14 @@ import {
   checkRateLimit,
   clearFailedAttempts,
   createSessionToken,
+  getRequestIp,
   isAuthConfigured,
   recordFailedAttempt,
   SESSION_COOKIE_NAME,
   verifyAdminCredentials,
   verifySameOrigin,
 } from '@/lib/adminAuth';
-
-function getClientIp(request: Request): string {
-  const xff = request.headers.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0].trim();
-  return request.headers.get('x-real-ip')?.trim() || 'unknown';
-}
+import { logAdminAction } from '@/lib/clubStore';
 
 export async function POST(request: Request) {
   if (!verifySameOrigin(request)) {
@@ -31,7 +27,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const ip = getClientIp(request);
+  const ip = getRequestIp(request);
   const rate = await checkRateLimit(ip);
   if (!rate.allowed) {
     return NextResponse.json(
@@ -60,13 +56,30 @@ export async function POST(request: Request) {
   const valid = verifyAdminCredentials(username, password);
   if (!valid) {
     await recordFailedAttempt(ip);
+    await logAdminAction({
+      actor: username.trim() || 'unknown',
+      actorRole: 'superadmin',
+      action: 'ADMIN_LOGIN_FAILED',
+      target: 'portal-auth',
+      details: 'Invalid Super Admin credentials attempted',
+      ip,
+    });
     return NextResponse.json({ error: 'Invalid username or password.' }, { status: 401 });
   }
 
   await clearFailedAttempts(ip);
-  const { token, exp } = createSessionToken(username.trim());
+  const cleanUser = username.trim();
+  const { token, exp } = createSessionToken(cleanUser, { role: 'superadmin' });
+  await logAdminAction({
+    actor: cleanUser,
+    actorRole: 'superadmin',
+    action: 'ADMIN_LOGIN',
+    target: 'portal-auth',
+    details: 'Super Admin signed in',
+    ip,
+  });
 
-  const response = NextResponse.json({ ok: true, user: username.trim(), exp }, { status: 200 });
+  const response = NextResponse.json({ ok: true, user: cleanUser, exp }, { status: 200 });
   response.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -76,4 +89,3 @@ export async function POST(request: Request) {
   });
   return response;
 }
-
