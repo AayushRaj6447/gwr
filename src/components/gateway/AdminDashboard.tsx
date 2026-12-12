@@ -21,15 +21,19 @@ import {
   RotateCcw,
   Save,
   Search,
+  Shield,
   ShieldCheck,
   Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
 import { clearClientNotesCache } from './HandwrittenNotesSection';
+import type { AdminRole } from '@/lib/adminAuth';
 import type {
   AssignmentSubmission,
   ClubAssignment,
+  CoAdminAccount,
   StudentProfile,
   SubmissionStatus,
 } from '@/lib/clubTypes';
@@ -48,6 +52,7 @@ import {
 
 interface AdminDashboardProps {
   username: string;
+  adminRole: AdminRole;
   expiresAtIso: string;
   upstashEnabled: boolean;
   mongoConfigured: boolean;
@@ -60,9 +65,10 @@ interface AdminDashboardProps {
   initialStudents: StudentProfile[];
   initialAssignments: ClubAssignment[];
   initialSubmissions: AssignmentSubmission[];
+  initialCoAdmins: CoAdminAccount[];
 }
 
-type AdminTab = 'notes' | 'students' | 'assignments';
+type AdminTab = 'notes' | 'students' | 'assignments' | 'coadmins';
 
 interface DraftDeckFields {
   title: string;
@@ -159,6 +165,7 @@ function toReviewDraftMap(subs: AssignmentSubmission[]): Record<string, ReviewDr
 
 export function AdminDashboard({
   username,
+  adminRole,
   expiresAtIso,
   upstashEnabled,
   mongoConfigured,
@@ -171,7 +178,9 @@ export function AdminDashboard({
   initialStudents,
   initialAssignments,
   initialSubmissions,
+  initialCoAdmins,
 }: AdminDashboardProps) {
+  const isSuperAdmin = adminRole === 'superadmin';
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>('notes');
@@ -220,6 +229,16 @@ export function AdminDashboard({
     text: string;
   } | null>(null);
   const [savingReviewId, setSavingReviewId] = useState<string | null>(null);
+
+  // Co-Admins state (Super Admin only)
+  const [coAdmins, setCoAdmins] = useState<CoAdminAccount[]>(initialCoAdmins);
+  const [newCoAdminEmail, setNewCoAdminEmail] = useState('');
+  const [newCoAdminName, setNewCoAdminName] = useState('');
+  const [savingCoAdmin, setSavingCoAdmin] = useState(false);
+  const [coAdminMsg, setCoAdminMsg] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const hasUnsavedChanges = useMemo(
     () => JSON.stringify(drafts) !== baselineJson,
@@ -521,6 +540,68 @@ export function AdminDashboard({
     router.refresh();
   };
 
+  const handleAddCoAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCoAdminEmail.trim()) return;
+    setSavingCoAdmin(true);
+    setCoAdminMsg(null);
+    try {
+      const res = await fetch('/api/admin/coadmins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: newCoAdminEmail.trim(),
+          name: newCoAdminName.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        coadmins?: CoAdminAccount[];
+        error?: string;
+      };
+      if (!res.ok || !data.coadmins) {
+        setCoAdminMsg({ kind: 'error', text: data.error || 'Could not add Co-Admin.' });
+        return;
+      }
+      setCoAdmins(data.coadmins);
+      setNewCoAdminEmail('');
+      setNewCoAdminName('');
+      setCoAdminMsg({ kind: 'success', text: 'Co-Admin added and activated.' });
+    } catch {
+      setCoAdminMsg({ kind: 'error', text: 'Network error while adding Co-Admin.' });
+    } finally {
+      setSavingCoAdmin(false);
+    }
+  };
+
+  const handleToggleCoAdmin = async (ca: CoAdminAccount) => {
+    setCoAdminMsg(null);
+    const res = await fetch('/api/admin/coadmins', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: ca.id, active: !ca.active }),
+    });
+    const data = (await res.json()) as { coadmins?: CoAdminAccount[]; error?: string };
+    if (res.ok && data.coadmins) {
+      setCoAdmins(data.coadmins);
+    } else {
+      setCoAdminMsg({ kind: 'error', text: data.error || 'Could not update Co-Admin status.' });
+    }
+  };
+
+  const handleDeleteCoAdmin = async (ca: CoAdminAccount) => {
+    setCoAdminMsg(null);
+    const res = await fetch(`/api/admin/coadmins?id=${encodeURIComponent(ca.id)}`, {
+      method: 'DELETE',
+    });
+    const data = (await res.json()) as { coadmins?: CoAdminAccount[]; error?: string };
+    if (res.ok && data.coadmins) {
+      setCoAdmins(data.coadmins);
+    } else {
+      setCoAdminMsg({ kind: 'error', text: data.error || 'Could not remove Co-Admin.' });
+    }
+  };
+
   return (
     <div className="eyantra-bg min-h-screen w-full flex flex-col text-[#1C1917]">
       <header className="h-[54px] shrink-0 bg-white/90 backdrop-blur border-b border-[#E7E1D6] px-4 sm:px-6 flex items-center justify-between gap-3">
@@ -533,7 +614,8 @@ export function AdminDashboard({
             <span>Lab Home</span>
           </Link>
           <span className="eyantra-mono text-xs font-bold text-[#1C1917] hidden sm:inline">
-            ADMIN PORTAL · <span className="text-[#0D9488]">{username}</span>
+            {isSuperAdmin ? 'SUPER ADMIN' : 'CO-ADMIN'} ·{' '}
+            <span className="text-[#0D9488]">{username}</span>
           </span>
         </div>
 
@@ -556,7 +638,7 @@ export function AdminDashboard({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <span className="eyantra-mono text-[10px] font-bold tracking-[0.16em] uppercase text-[#0D9488]">
-                  AUTHENTICATED PRIVATE PORTAL · {portalPath}
+                  {isSuperAdmin ? 'SUPER ADMIN' : 'CO-ADMIN'} · PRIVATE PORTAL · {portalPath}
                 </span>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight mt-1">
                   ROBOLUTION — Club Control Center
@@ -635,6 +717,21 @@ export function AdminDashboard({
                 Assignments ({assignments.length}) &amp; Submissions ({submissions.length})
               </span>
             </button>
+
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('coadmins')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl eyantra-mono text-xs font-bold transition cursor-pointer ${
+                  activeTab === 'coadmins'
+                    ? 'bg-[#221D19] text-[#F5F0E8]'
+                    : 'bg-[#FAF7F2] text-[#57534E] hover:text-[#1C1917]'
+                }`}
+              >
+                <Shield className="w-4 h-4 text-[#0D9488]" />
+                <span>Co-Admins ({coAdmins.filter((c) => c.active).length})</span>
+              </button>
+            )}
           </nav>
 
           {/* ============================================================== */}
@@ -1534,6 +1631,129 @@ export function AdminDashboard({
                 )}
               </section>
             </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* TAB 4: CO-ADMINS MANAGEMENT (SUPER ADMIN ONLY)                 */}
+          {/* ============================================================== */}
+          {activeTab === 'coadmins' && isSuperAdmin && (
+            <section className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#0D9488] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+              <CornerBrackets color="#0D9488" />
+              <div className="border-b border-[#EFEAE1] pb-3">
+                <h2 className="text-base sm:text-lg font-extrabold">
+                  Manage Club Co-Admins (BIT Mesra Google Auth)
+                </h2>
+                <p className="text-xs text-[#57534E]">
+                  Authorized Co-Admins sign in at <code className="eyantra-mono">{portalPath}</code>{' '}
+                  using their <code className="eyantra-mono">btechXXX.2X@bitmesra.ac.in</code>{' '}
+                  Google account. They can manage Notes, Students, and Assignments/Grading, but only
+                  Super Admin can add or revoke Co-Admins.
+                </p>
+              </div>
+
+              {coAdminMsg && (
+                <div
+                  role="status"
+                  className={`rounded-xl p-3 text-xs flex items-center gap-2 ${
+                    coAdminMsg.kind === 'success'
+                      ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
+                      : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                  }`}
+                >
+                  {coAdminMsg.kind === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0D9488]" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-[#E53935]" />
+                  )}
+                  <span>{coAdminMsg.text}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleAddCoAdmin} className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <input
+                  type="email"
+                  required
+                  value={newCoAdminEmail}
+                  onChange={(e) => setNewCoAdminEmail(e.target.value)}
+                  placeholder="btech10326.25@bitmesra.ac.in"
+                  className="sm:col-span-5 min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
+                />
+                <input
+                  type="text"
+                  value={newCoAdminName}
+                  onChange={(e) => setNewCoAdminName(e.target.value)}
+                  placeholder="Optional Name (e.g. Co-Admin Lead)"
+                  className="sm:col-span-4 min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={savingCoAdmin || !mongoConfigured}
+                  className="sm:col-span-3 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{savingCoAdmin ? 'Adding...' : 'Add Co-Admin'}</span>
+                </button>
+              </form>
+
+              <div className="space-y-2.5 pt-2">
+                {coAdmins.map((ca) => (
+                  <div
+                    key={ca.id}
+                    className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      ca.active
+                        ? 'bg-[#FAF7F2] border-[#E7E1D6]'
+                        : 'bg-[#F5F2EC] border-[#DED7CB] opacity-70'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-[#1C1917]">{ca.name}</span>
+                        <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
+                          Roll {ca.roll} · &apos;{ca.batch}
+                        </span>
+                        {ca.isDefaultEnv && (
+                          <span className="eyantra-mono text-[10px] font-bold text-[#0D9488]">
+                            DEFAULT
+                          </span>
+                        )}
+                      </div>
+                      <div className="eyantra-mono text-xs text-[#57534E] truncate mt-0.5">
+                        {ca.email}
+                      </div>
+                      <div className="eyantra-mono text-[10px] text-[#78716C] mt-0.5">
+                        {ca.lastLoginAt
+                          ? `Last login: ${new Date(ca.lastLoginAt).toLocaleString()}`
+                          : 'Has not signed in yet'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!mongoConfigured}
+                        onClick={() => void handleToggleCoAdmin(ca)}
+                        className={`px-3 py-1.5 rounded-lg border eyantra-mono text-[10px] font-bold cursor-pointer disabled:opacity-50 ${
+                          ca.active
+                            ? 'bg-[#F0FDFA] text-[#0D9488] border-[#99F6E4]'
+                            : 'bg-white text-[#E53935] border-[#FECACA]'
+                        }`}
+                      >
+                        {ca.active ? 'Active' : 'Revoked'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!mongoConfigured}
+                        onClick={() => void handleDeleteCoAdmin(ca)}
+                        aria-label={`Remove ${ca.email}`}
+                        className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           )}
         </div>
       </main>

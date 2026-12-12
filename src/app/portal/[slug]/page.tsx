@@ -2,14 +2,21 @@ import crypto from 'node:crypto';
 import React from 'react';
 import { notFound } from 'next/navigation';
 import { getServerAdminSession, isAuthConfigured } from '@/lib/adminAuth';
-import { listAllStudents, listAllSubmissions, listAssignments } from '@/lib/clubStore';
+import {
+  listAllStudents,
+  listAllSubmissions,
+  listAssignments,
+  listCoAdmins,
+} from '@/lib/clubStore';
 import type {
   AssignmentSubmission,
   ClubAssignment,
+  CoAdminAccount,
   StudentProfile,
 } from '@/lib/clubTypes';
 import { isMongoConfigured } from '@/lib/mongodb';
 import { getNotesRepoInfo, loadNotesState } from '@/lib/notesStore';
+import { isGoogleOAuthConfigured } from '@/lib/studentAuth';
 import { AdminLoginForm } from '@/components/gateway/AdminLoginForm';
 import { AdminDashboard } from '@/components/gateway/AdminDashboard';
 
@@ -29,8 +36,10 @@ function matchesPortalSlug(provided: string, expected: string): boolean {
 
 export default async function SecretAdminPortalPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ adminError?: string; attempted?: string }>;
 }) {
   const { slug } = await params;
   const expectedSlug = process.env.ADMIN_PORTAL_SLUG?.trim() || DEFAULT_PORTAL_SLUG;
@@ -39,9 +48,19 @@ export default async function SecretAdminPortalPage({
     notFound();
   }
 
+  const portalPath = `/portal/${expectedSlug}`;
   const session = await getServerAdminSession();
   if (!session) {
-    return <AdminLoginForm authConfigured={isAuthConfigured()} />;
+    const query = await searchParams;
+    return (
+      <AdminLoginForm
+        authConfigured={isAuthConfigured()}
+        portalPath={portalPath}
+        googleOAuthConfigured={isGoogleOAuthConfigured()}
+        adminError={query.adminError}
+        attemptedEmail={query.attempted}
+      />
+    );
   }
 
   const upstashEnabled = Boolean(
@@ -49,9 +68,10 @@ export default async function SecretAdminPortalPage({
   );
   const mongoConfigured = isMongoConfigured();
 
-  const [notesState, repoInfo, clubData] = await Promise.all([
+  const [notesState, repoInfo, initialCoAdmins, clubData] = await Promise.all([
     loadNotesState({ fresh: true }),
     Promise.resolve(getNotesRepoInfo()),
+    listCoAdmins().catch(() => [] as CoAdminAccount[]),
     mongoConfigured
       ? Promise.all([
           listAllStudents().catch(() => []),
@@ -70,10 +90,11 @@ export default async function SecretAdminPortalPage({
   return (
     <AdminDashboard
       username={session.sub}
+      adminRole={session.role}
       expiresAtIso={new Date(session.exp * 1000).toUTCString()}
       upstashEnabled={upstashEnabled}
       mongoConfigured={mongoConfigured}
-      portalPath={`/portal/${expectedSlug}`}
+      portalPath={portalPath}
       initialDecks={notesState.decks}
       initialMetadata={notesState.metadata}
       repoInfo={repoInfo}
@@ -82,6 +103,7 @@ export default async function SecretAdminPortalPage({
       initialStudents={initialStudents}
       initialAssignments={initialAssignments}
       initialSubmissions={initialSubmissions}
+      initialCoAdmins={initialCoAdmins}
     />
   );
 }

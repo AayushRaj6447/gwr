@@ -42,6 +42,9 @@ function formatAuthError(code?: string, attempted?: string): string {
   if (code === 'invalid_domain') {
     return `Access restricted: ${attempted ? `"${attempted}" is` : 'that email is'} not a valid BIT Mesra student ID. Use btechXXXXX.2X@bitmesra.ac.in (e.g. btech10148.25@bitmesra.ac.in).`;
   }
+  if (code === 'not_allowlisted') {
+    return `Testing mode active: ${attempted ? `"${attempted}" is not on the test allowlist.` : 'this account is not on the test allowlist.'} Only btech10148.25@bitmesra.ac.in is currently enabled.`;
+  }
   if (code === 'oauth_unconfigured') {
     return 'Google Sign-In or MongoDB Atlas is not configured yet in server environment variables.';
   }
@@ -296,6 +299,10 @@ export function StudentPortalModal({
                 </p>
 
                 <ul className="text-xs text-[#A89F96] space-y-1 pt-1">
+                  <li>
+                    • <strong className="text-[#F26419]">Testing Mode:</strong> Currently enabled
+                    only for <code className="eyantra-mono text-[#5EEAD4]">btech10148.25@bitmesra.ac.in</code>
+                  </li>
                   <li>• Store your ROBOLUTION club profile (Branch, Track, GitHub)</li>
                   <li>• View &amp; submit module assignments and track mentor grades</li>
                 </ul>

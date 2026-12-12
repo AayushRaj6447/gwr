@@ -1,10 +1,16 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { createSessionToken, SESSION_COOKIE_NAME } from '@/lib/adminAuth';
 import { parseBitMesraEmail } from '@/lib/clubTypes';
-import { upsertStudentFromGoogle } from '@/lib/clubStore';
+import {
+  isAuthorizedCoAdmin,
+  recordCoAdminLogin,
+  upsertStudentFromGoogle,
+} from '@/lib/clubStore';
 import {
   createStudentSessionToken,
   isGoogleOAuthConfigured,
+  isStudentEmailAllowed,
   OAUTH_STATE_COOKIE_NAME,
   resolveRequestOrigin,
   STUDENT_SESSION_COOKIE_NAME,
@@ -26,9 +32,40 @@ interface GoogleUserInfo {
   picture?: string;
 }
 
-function redirectWithError(origin: string, code: string, extra?: string) {
-  const url = new URL('/', origin);
-  url.searchParams.set('authError', code);
+interface OAuthStatePayload {
+  state: string;
+  intent: 'student' | 'coadmin';
+  portalPath: string;
+}
+
+function parseStateCookie(raw: string | undefined): OAuthStatePayload | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<OAuthStatePayload>;
+    if (typeof parsed.state !== 'string' || !parsed.state) return null;
+    const expectedSlug = process.env.ADMIN_PORTAL_SLUG?.trim() || 'robolution-ops-7x4m';
+    const expectedPortal = `/portal/${expectedSlug}`;
+    const intent =
+      parsed.intent === 'coadmin' && parsed.portalPath === expectedPortal ? 'coadmin' : 'student';
+    return {
+      state: parsed.state,
+      intent,
+      portalPath: intent === 'coadmin' ? expectedPortal : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function redirectWithError(
+  origin: string,
+  targetPath: string,
+  errorParamName: 'authError' | 'adminError',
+  code: string,
+  extra?: string
+) {
+  const url = new URL(targetPath, origin);
+  url.searchParams.set(errorParamName, code);
   if (extra) url.searchParams.set('attempted', extra);
   const res = NextResponse.redirect(url.toString());
   res.cookies.delete(OAUTH_STATE_COOKIE_NAME);
@@ -37,24 +74,27 @@ function redirectWithError(origin: string, code: string, extra?: string) {
 
 export async function GET(request: Request) {
   const origin = resolveRequestOrigin(request);
+  const cookieStore = await cookies();
+  const stateData = parseStateCookie(cookieStore.get(OAUTH_STATE_COOKIE_NAME)?.value);
 
-  if (!isGoogleOAuthConfigured() || !isMongoConfigured()) {
-    return redirectWithError(origin, 'oauth_unconfigured');
+  const isCoAdminFlow = stateData?.intent === 'coadmin';
+  const targetPath = isCoAdminFlow ? stateData.portalPath : '/';
+  const errorKey = isCoAdminFlow ? 'adminError' : 'authError';
+
+  if (!isGoogleOAuthConfigured() || (!isCoAdminFlow && !isMongoConfigured())) {
+    return redirectWithError(origin, targetPath, errorKey, 'oauth_unconfigured');
   }
 
   const reqUrl = new URL(request.url);
-  const oauthErr = reqUrl.searchParams.get('error');
-  if (oauthErr) {
-    return redirectWithError(origin, 'google_denied');
+  if (reqUrl.searchParams.get('error')) {
+    return redirectWithError(origin, targetPath, errorKey, 'google_denied');
   }
 
   const code = reqUrl.searchParams.get('code') ?? '';
   const state = reqUrl.searchParams.get('state') ?? '';
-  const cookieStore = await cookies();
-  const expectedState = cookieStore.get(OAUTH_STATE_COOKIE_NAME)?.value ?? '';
 
-  if (!code || !state || !expectedState || state !== expectedState) {
-    return redirectWithError(origin, 'invalid_state');
+  if (!code || !state || !stateData || state !== stateData.state) {
+    return redirectWithError(origin, targetPath, errorKey, 'invalid_state');
   }
 
   try {
@@ -73,7 +113,7 @@ export async function GET(request: Request) {
 
     const tokenJson = (await tokenRes.json()) as GoogleTokenResponse;
     if (!tokenRes.ok || !tokenJson.access_token) {
-      return redirectWithError(origin, 'token_exchange_failed');
+      return redirectWithError(origin, targetPath, errorKey, 'token_exchange_failed');
     }
 
     const userRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
@@ -83,20 +123,60 @@ export async function GET(request: Request) {
     const userInfo = (await userRes.json()) as GoogleUserInfo;
 
     if (!userRes.ok || !userInfo.email || !userInfo.email_verified || !userInfo.sub) {
-      return redirectWithError(origin, 'unverified_email');
+      return redirectWithError(origin, targetPath, errorKey, 'unverified_email');
     }
 
     const parsed = parseBitMesraEmail(userInfo.email);
     if (!parsed) {
-      return redirectWithError(origin, 'invalid_domain', userInfo.email);
+      return redirectWithError(origin, targetPath, errorKey, 'invalid_domain', userInfo.email);
     }
+
+    if (isCoAdminFlow) {
+      const allowed = await isAuthorizedCoAdmin(parsed.email);
+      if (!allowed) {
+        return redirectWithError(origin, targetPath, 'adminError', 'not_coadmin', parsed.email);
+      }
+
+      await recordCoAdminLogin({
+        email: parsed.email,
+        roll: parsed.roll,
+        batch: parsed.batch,
+        name: userInfo.name ?? '',
+        avatarUrl: userInfo.picture ?? '',
+      }).catch(() => undefined);
+
+      const { token } = createSessionToken(parsed.email, {
+        role: 'coadmin',
+        email: parsed.email,
+      });
+
+      const response = NextResponse.redirect(`${origin}${stateData.portalPath}`);
+      response.cookies.delete(OAUTH_STATE_COOKIE_NAME);
+      response.cookies.set(SESSION_COOKIE_NAME, token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 60 * 60 * 8,
+      });
+      return response;
+    }
+
+    if (!isStudentEmailAllowed(parsed.email)) {
+      return redirectWithError(origin, '/', 'authError', 'not_allowlisted', parsed.email);
+    }
+
+    const displayName =
+      parsed.email === 'btech10148.25@bitmesra.ac.in'
+        ? 'AAYUSH RAJ'
+        : (userInfo.name ?? '');
 
     const student = await upsertStudentFromGoogle({
       email: parsed.email,
       roll: parsed.roll,
       batch: parsed.batch,
       batchYear: parsed.batchYear,
-      name: userInfo.name ?? '',
+      name: displayName,
       avatarUrl: userInfo.picture ?? '',
       googleSub: userInfo.sub,
     });
@@ -119,6 +199,6 @@ export async function GET(request: Request) {
     });
     return response;
   } catch {
-    return redirectWithError(origin, 'server_error');
+    return redirectWithError(origin, targetPath, errorKey, 'server_error');
   }
 }

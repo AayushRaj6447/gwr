@@ -51,6 +51,20 @@ export interface AssignmentSubmission {
   reviewedAt: string | null;
 }
 
+export interface CoAdminAccount {
+  id: string;
+  email: string;
+  roll: string;
+  batch: string;
+  name: string;
+  avatarUrl: string;
+  active: boolean;
+  isDefaultEnv: boolean;
+  addedBy: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
 export const BIT_MESRA_BRANCHES = [
   'CSE',
   'AIML',
@@ -65,7 +79,7 @@ export const BIT_MESRA_BRANCHES = [
   'OTHER',
 ] as const;
 
-export const BIT_MESRA_EMAIL_REGEX = /^btech(\d{5})\.(2\d)@bitmesra\.ac\.in$/i;
+export const BIT_MESRA_EMAIL_REGEX = /^btech(\d{3,6})\.(2\d)@bitmesra\.ac\.in$/i;
 
 export interface ParsedBitMesraEmail {
   email: string;
@@ -75,8 +89,8 @@ export interface ParsedBitMesraEmail {
 }
 
 /**
- * Validates and parses BIT Mesra student email format:
- * btechXXXXX.2X@bitmesra.ac.in (e.g. btech10148.25@bitmesra.ac.in).
+ * Validates and parses BIT Mesra student/co-admin email format:
+ * btechXXX..XXXXXX.2X@bitmesra.ac.in (e.g. btech10148.25@bitmesra.ac.in, btech368.25@bitmesra.ac.in).
  */
 export function parseBitMesraEmail(rawEmail: string): ParsedBitMesraEmail | null {
   const email = rawEmail.trim().toLowerCase();

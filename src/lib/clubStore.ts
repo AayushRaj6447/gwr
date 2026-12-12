@@ -1,9 +1,11 @@
 import { ObjectId, type WithId, type Document } from 'mongodb';
-import { getClubDb } from './mongodb';
+import { getClubDb, isMongoConfigured } from './mongodb';
 import {
   BIT_MESRA_BRANCHES,
+  parseBitMesraEmail,
   type AssignmentSubmission,
   type ClubAssignment,
+  type CoAdminAccount,
   type StudentProfile,
   type SubmissionStatus,
 } from './clubTypes';
@@ -431,3 +433,262 @@ export async function reviewSubmission(
   const doc = await db.collection('submissions').findOne({ _id: oid });
   return doc ? serializeSubmission(doc) : null;
 }
+
+// ============================================================================
+// CO-ADMIN MANAGEMENT
+// ============================================================================
+const DEFAULT_COADMIN_EMAILS = [
+  'btech10326.25@bitmesra.ac.in',
+  'btech368.25@bitmesra.ac.in',
+  'btech00368.25@bitmesra.ac.in',
+] as const;
+
+export function getEnvCoAdminEmails(): string[] {
+  const raw = process.env.COADMIN_EMAILS?.trim();
+  if (raw) {
+    return Array.from(
+      new Set(
+        raw
+          .split(',')
+          .map((e) => e.trim().toLowerCase())
+          .filter((e) => Boolean(parseBitMesraEmail(e)))
+      )
+    );
+  }
+  return [...DEFAULT_COADMIN_EMAILS];
+}
+
+function serializeCoAdmin(
+  doc: WithId<Document>,
+  defaultEmails: Set<string>
+): CoAdminAccount {
+  const email = String(doc.email ?? '').toLowerCase();
+  return {
+    id: doc._id.toString(),
+    email,
+    roll: String(doc.roll ?? ''),
+    batch: String(doc.batch ?? ''),
+    name: String(doc.name ?? `Co-Admin (${doc.roll ?? ''})`),
+    avatarUrl: String(doc.avatarUrl ?? ''),
+    active: doc.active !== false,
+    isDefaultEnv: defaultEmails.has(email),
+    addedBy: String(doc.addedBy ?? 'system'),
+    createdAt: toIsoString(doc.createdAt),
+    lastLoginAt: doc.lastLoginAt ? toIsoString(doc.lastLoginAt) : null,
+  };
+}
+
+export async function isAuthorizedCoAdmin(rawEmail: string): Promise<boolean> {
+  const parsed = parseBitMesraEmail(rawEmail);
+  if (!parsed) return false;
+  const email = parsed.email;
+  const envAllowed = getEnvCoAdminEmails().includes(email);
+
+  if (!isMongoConfigured()) {
+    return envAllowed;
+  }
+
+  try {
+    const db = await getClubDb();
+    const doc = await db.collection('coadmins').findOne({ email });
+    if (doc) {
+      return doc.active !== false;
+    }
+  } catch {
+    // Fall back to env allowlist if DB lookup fails
+  }
+
+  return envAllowed;
+}
+
+export async function recordCoAdminLogin(params: {
+  email: string;
+  roll: string;
+  batch: string;
+  name: string;
+  avatarUrl: string;
+}): Promise<void> {
+  if (!isMongoConfigured()) return;
+  const db = await getClubDb();
+  const now = new Date();
+  const safeName = params.name.trim().slice(0, 100) || `Co-Admin ${params.roll}`;
+
+  await db.collection('coadmins').updateOne(
+    { email: params.email },
+    {
+      $set: {
+        avatarUrl: params.avatarUrl,
+        lastLoginAt: now,
+        ...(params.name.trim() ? { name: safeName } : {}),
+      },
+      $setOnInsert: {
+        email: params.email,
+        roll: params.roll,
+        batch: params.batch,
+        active: true,
+        addedBy: 'env-default',
+        createdAt: now,
+      },
+    },
+    { upsert: true }
+  );
+}
+
+export async function listCoAdmins(): Promise<CoAdminAccount[]> {
+  const envEmails = getEnvCoAdminEmails();
+  const defaultSet = new Set(envEmails);
+
+  if (!isMongoConfigured()) {
+    return envEmails.map((email) => {
+      const parsed = parseBitMesraEmail(email)!;
+      return {
+        id: `env:${email}`,
+        email,
+        roll: parsed.roll,
+        batch: parsed.batch,
+        name: `Co-Admin (${parsed.roll})`,
+        avatarUrl: '',
+        active: true,
+        isDefaultEnv: true,
+        addedBy: 'env-default',
+        createdAt: new Date(0).toISOString(),
+        lastLoginAt: null,
+      };
+    });
+  }
+
+  const db = await getClubDb();
+  const docs = await db.collection('coadmins').find({}).sort({ batch: -1, roll: 1 }).toArray();
+  const list = docs.map((d) => serializeCoAdmin(d, defaultSet));
+  const seen = new Set(list.map((c) => c.email));
+
+  for (const email of envEmails) {
+    if (seen.has(email)) continue;
+    const parsed = parseBitMesraEmail(email);
+    if (!parsed) continue;
+    list.push({
+      id: `env:${email}`,
+      email,
+      roll: parsed.roll,
+      batch: parsed.batch,
+      name: `Co-Admin (${parsed.roll})`,
+      avatarUrl: '',
+      active: true,
+      isDefaultEnv: true,
+      addedBy: 'env-default',
+      createdAt: new Date(0).toISOString(),
+      lastLoginAt: null,
+    });
+  }
+
+  return list;
+}
+
+export async function addOrActivateCoAdmin(params: {
+  email: string;
+  name?: string;
+  addedBy: string;
+}): Promise<CoAdminAccount> {
+  const parsed = parseBitMesraEmail(params.email);
+  if (!parsed) {
+    throw new Error('Co-admin email must follow btechXXX.2X@bitmesra.ac.in format.');
+  }
+
+  const db = await getClubDb();
+  const now = new Date();
+  const safeName = params.name?.trim().slice(0, 100) || `Co-Admin (${parsed.roll})`;
+
+  await db.collection('coadmins').updateOne(
+    { email: parsed.email },
+    {
+      $set: {
+        active: true,
+        ...(params.name?.trim() ? { name: safeName } : {}),
+      },
+      $setOnInsert: {
+        email: parsed.email,
+        roll: parsed.roll,
+        batch: parsed.batch,
+        name: safeName,
+        avatarUrl: '',
+        addedBy: params.addedBy,
+        createdAt: now,
+        lastLoginAt: null,
+      },
+    },
+    { upsert: true }
+  );
+
+  const doc = await db.collection('coadmins').findOne({ email: parsed.email });
+  if (!doc) throw new Error('Failed to save co-admin.');
+  return serializeCoAdmin(doc, new Set(getEnvCoAdminEmails()));
+}
+
+export async function setCoAdminActiveByEmailOrId(params: {
+  idOrEmail: string;
+  active: boolean;
+  actor: string;
+}): Promise<CoAdminAccount | null> {
+  const db = await getClubDb();
+  const raw = params.idOrEmail.trim();
+
+  if (raw.startsWith('env:')) {
+    const email = raw.slice(4);
+    const parsed = parseBitMesraEmail(email);
+    if (!parsed) return null;
+    await db.collection('coadmins').updateOne(
+      { email: parsed.email },
+      {
+        $set: { active: params.active },
+        $setOnInsert: {
+          email: parsed.email,
+          roll: parsed.roll,
+          batch: parsed.batch,
+          name: `Co-Admin (${parsed.roll})`,
+          avatarUrl: '',
+          addedBy: params.actor,
+          createdAt: new Date(),
+          lastLoginAt: null,
+        },
+      },
+      { upsert: true }
+    );
+    const doc = await db.collection('coadmins').findOne({ email: parsed.email });
+    return doc ? serializeCoAdmin(doc, new Set(getEnvCoAdminEmails())) : null;
+  }
+
+  if (!ObjectId.isValid(raw)) return null;
+  const oid = new ObjectId(raw);
+  await db.collection('coadmins').updateOne({ _id: oid }, { $set: { active: params.active } });
+  const doc = await db.collection('coadmins').findOne({ _id: oid });
+  return doc ? serializeCoAdmin(doc, new Set(getEnvCoAdminEmails())) : null;
+}
+
+export async function removeCoAdmin(idOrEmail: string): Promise<boolean> {
+  const db = await getClubDb();
+  const raw = idOrEmail.trim();
+
+  if (raw.startsWith('env:')) {
+    const res = await setCoAdminActiveByEmailOrId({
+      idOrEmail: raw,
+      active: false,
+      actor: 'superadmin',
+    });
+    return Boolean(res);
+  }
+
+  if (!ObjectId.isValid(raw)) return false;
+  const doc = await db.collection('coadmins').findOne({ _id: new ObjectId(raw) });
+  if (!doc) return false;
+
+  const email = String(doc.email ?? '').toLowerCase();
+  if (getEnvCoAdminEmails().includes(email)) {
+    // Keep a deactivated tombstone so env default doesn't immediately re-enable it
+    await db.collection('coadmins').updateOne({ _id: doc._id }, { $set: { active: false } });
+    return true;
+  }
+
+  const res = await db.collection('coadmins').deleteOne({ _id: doc._id });
+  return res.deletedCount > 0;
+}
+

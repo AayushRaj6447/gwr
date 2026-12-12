@@ -3,14 +3,49 @@
 import React, { useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  Lock,
+  LogIn,
+  ShieldCheck,
+} from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
 
 interface AdminLoginFormProps {
   authConfigured: boolean;
+  portalPath: string;
+  googleOAuthConfigured: boolean;
+  adminError?: string;
+  attemptedEmail?: string;
 }
 
-export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
+function formatCoAdminError(code?: string, attempted?: string): string {
+  if (!code) return '';
+  if (code === 'not_coadmin') {
+    return `${attempted ? `"${attempted}"` : 'That account'} is not registered as a ROBOLUTION Co-Admin. Ask the Super Admin to add it.`;
+  }
+  if (code === 'invalid_domain') {
+    return `${attempted ? `"${attempted}"` : 'That email'} does not match the BIT Mesra format (btechXXXXX.2X@bitmesra.ac.in).`;
+  }
+  if (code === 'google_denied') {
+    return 'Google sign-in was cancelled.';
+  }
+  if (code === 'oauth_unconfigured') {
+    return 'Google OAuth is not configured in server environment variables.';
+  }
+  return 'Could not complete Co-Admin Google sign-in. Please try again.';
+}
+
+export function AdminLoginForm({
+  authConfigured,
+  portalPath,
+  googleOAuthConfigured,
+  adminError,
+  attemptedEmail,
+}: AdminLoginFormProps) {
   const router = useRouter();
   const headingId = useId();
   const usernameRef = useRef<HTMLInputElement | null>(null);
@@ -21,6 +56,8 @@ export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const coAdminErrText = formatCoAdminError(adminError, attemptedEmail);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -89,7 +126,7 @@ export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
                 SERVER-VERIFIED ACCESS
               </span>
               <h1 id={headingId} className="text-xl font-black tracking-tight text-[#1C1917]">
-                Admin Sign In
+                Super Admin &amp; Co-Admin Sign In
               </h1>
             </div>
           </div>
@@ -110,6 +147,16 @@ export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
             </div>
           )}
 
+          {coAdminErrText && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl bg-[#E53935]/10 border border-[#E53935]/40 px-3.5 py-2.5 text-xs font-semibold text-[#B91C1C] flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{coAdminErrText}</span>
+            </div>
+          )}
+
           {errorMsg && (
             <div
               role="alert"
@@ -120,10 +167,18 @@ export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
             </div>
           )}
 
-          <form method="POST" onSubmit={handleSubmit} aria-labelledby={headingId} className="space-y-4">
+          <form
+            method="POST"
+            onSubmit={handleSubmit}
+            aria-labelledby={headingId}
+            className="space-y-4"
+          >
             <div className="flex flex-col gap-1.5">
               <label htmlFor="admin-username" className="text-xs font-bold text-[#1C1917]">
-                Username <span aria-hidden="true" className="text-[#E53935]">*</span>
+                Super Admin Username{' '}
+                <span aria-hidden="true" className="text-[#E53935]">
+                  *
+                </span>
               </label>
               <input
                 ref={usernameRef}
@@ -148,7 +203,10 @@ export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="admin-password" className="text-xs font-bold text-[#1C1917]">
-                Password <span aria-hidden="true" className="text-[#E53935]">*</span>
+                Super Admin Password{' '}
+                <span aria-hidden="true" className="text-[#E53935]">
+                  *
+                </span>
               </label>
               <div className="relative flex items-center">
                 <input
@@ -184,15 +242,45 @@ export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
               disabled={submitting}
               className="w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-[#F26419] hover:bg-[#EA580C] disabled:opacity-60 text-white text-sm font-bold shadow-sm transition active:scale-[0.99] cursor-pointer"
             >
-              {submitting ? 'Verifying on Server...' : 'Sign In to Admin Console'}
+              {submitting ? 'Verifying on Server...' : 'Sign In as Super Admin'}
             </button>
           </form>
+
+          {/* Co-Admin BIT Mesra Google Sign In */}
+          <div className="mt-5 pt-4 border-t border-[#EFEAE1] space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="eyantra-mono text-[10px] font-bold uppercase tracking-wider text-[#0D9488]">
+                Co-Admin Access (BIT Mesra Google)
+              </span>
+            </div>
+            <p className="text-[11px] text-[#57534E] leading-relaxed">
+              Authorized club Co-Admins (e.g. Roll <code className="eyantra-mono">10326</code>,{' '}
+              <code className="eyantra-mono">368</code> · Batch 25) can sign in using their{' '}
+              <code className="eyantra-mono font-semibold">@bitmesra.ac.in</code> Google account.
+            </p>
+            {googleOAuthConfigured ? (
+              <a
+                href={`/api/auth/google?intent=coadmin&portal=${encodeURIComponent(portalPath)}`}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#221D19] hover:bg-[#0D9488] text-[#F5F0E8] text-xs font-bold shadow-sm transition"
+              >
+                <LogIn className="w-4 h-4 text-[#14B8A6]" />
+                <span>Co-Admin Sign In with BIT Mesra Google</span>
+              </a>
+            ) : (
+              <div className="rounded-lg bg-[#FAF7F2] border border-[#DED7CB] p-2.5 text-[11px] text-[#78716C]">
+                Set <code className="eyantra-mono">GOOGLE_CLIENT_ID</code> and{' '}
+                <code className="eyantra-mono">GOOGLE_CLIENT_SECRET</code> to enable Co-Admin Google
+                Sign In.
+              </div>
+            )}
+          </div>
 
           <div className="mt-5 pt-4 border-t border-[#EFEAE1] flex items-center gap-2 text-[11px] text-[#57534E]">
             <ShieldCheck className="w-4 h-4 text-[#0D9488] shrink-0" aria-hidden="true" />
             <span>
               Protected by salted <span className="eyantra-mono font-semibold">scrypt</span>,{' '}
-              <span className="eyantra-mono font-semibold">HttpOnly</span> HMAC cookies &amp; rate limiting.
+              <span className="eyantra-mono font-semibold">HttpOnly</span> HMAC cookies &amp; rate
+              limiting.
             </span>
           </div>
         </div>
@@ -200,4 +288,3 @@ export function AdminLoginForm({ authConfigured }: AdminLoginFormProps) {
     </div>
   );
 }
-

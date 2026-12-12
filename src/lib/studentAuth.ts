@@ -109,6 +109,30 @@ export async function getServerStudentSession(): Promise<StudentSession | null> 
   return verifyStudentSessionToken(token);
 }
 
+const DEFAULT_ALLOWED_STUDENT_EMAILS = ['btech10148.25@bitmesra.ac.in'];
+
+/**
+ * Returns the email allowlist, or null when open to all valid BIT Mesra student IDs
+ * (set STUDENT_ALLOWLIST_EMAILS=* in env to open to everyone).
+ */
+export function getAllowedStudentEmails(): string[] | null {
+  const raw = process.env.STUDENT_ALLOWLIST_EMAILS?.trim();
+  if (raw === '*') return null;
+  if (raw) {
+    return raw
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+  }
+  return DEFAULT_ALLOWED_STUDENT_EMAILS;
+}
+
+export function isStudentEmailAllowed(email: string): boolean {
+  const allowlist = getAllowedStudentEmails();
+  if (!allowlist) return true;
+  return allowlist.includes(email.trim().toLowerCase());
+}
+
 export function resolveRequestOrigin(request: Request): string {
   const fwdHost = request.headers.get('x-forwarded-host')?.split(',')[0].trim();
   const fwdProto = request.headers.get('x-forwarded-proto')?.split(',')[0].trim();

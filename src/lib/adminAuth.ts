@@ -6,8 +6,12 @@ const SESSION_TTL_SECONDS = 60 * 60 * 8; // 8 hours
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
+export type AdminRole = 'superadmin' | 'coadmin';
+
 export interface AdminSession {
   sub: string;
+  role: AdminRole;
+  email?: string;
   iat: number;
   exp: number;
 }
@@ -63,7 +67,10 @@ function signPayload(payloadB64: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
 }
 
-export function createSessionToken(username: string): { token: string; exp: number } {
+export function createSessionToken(
+  username: string,
+  options?: { role?: AdminRole; email?: string }
+): { token: string; exp: number } {
   const secret = process.env.AUTH_SECRET?.trim() ?? '';
   if (secret.length < 32) {
     throw new Error('AUTH_SECRET must be at least 32 characters.');
@@ -72,6 +79,8 @@ export function createSessionToken(username: string): { token: string; exp: numb
   const exp = now + SESSION_TTL_SECONDS;
   const payload = {
     sub: username,
+    role: options?.role ?? 'superadmin',
+    ...(options?.email ? { email: options.email } : {}),
     iat: now,
     exp,
     jti: crypto.randomBytes(16).toString('hex'),
@@ -97,12 +106,21 @@ export function verifySessionToken(token: string | undefined): AdminSession | nu
   if (!safeTimingEqualStrings(providedSig, expectedSig)) return null;
 
   try {
-    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as AdminSession;
+    const parsed = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf8')
+    ) as Partial<AdminSession>;
     const now = Math.floor(Date.now() / 1000);
     if (!parsed.sub || typeof parsed.exp !== 'number' || parsed.exp <= now) {
       return null;
     }
-    return parsed;
+    const role: AdminRole = parsed.role === 'coadmin' ? 'coadmin' : 'superadmin';
+    return {
+      sub: parsed.sub,
+      role,
+      email: typeof parsed.email === 'string' ? parsed.email : undefined,
+      iat: typeof parsed.iat === 'number' ? parsed.iat : 0,
+      exp: parsed.exp,
+    };
   } catch {
     return null;
   }
