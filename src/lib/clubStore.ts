@@ -1110,11 +1110,17 @@ export async function reviewSubmission(
   }
 
   if (
-    raw.status === 'submitted' ||
     raw.status === 'reviewed' ||
     raw.status === 'needs_revision'
   ) {
     patch.status = raw.status;
+  } else if (
+    (patch.score !== undefined && patch.score !== null) ||
+    (typeof patch.feedback === 'string' && patch.feedback.length > 0)
+  ) {
+    patch.status = 'reviewed';
+  } else if (raw.status === 'submitted') {
+    patch.status = 'submitted';
   } else {
     patch.status = 'reviewed';
   }
@@ -1259,8 +1265,9 @@ export async function listCoAdmins(): Promise<CoAdminAccount[]> {
 
   const db = await getClubDb();
   const docs = await db.collection('coadmins').find({}).sort({ batch: -1, roll: 1 }).toArray();
-  const list = docs.map((d) => serializeCoAdmin(d, defaultSet));
-  const seen = new Set(list.map((c) => c.email));
+  const allDocs = docs.map((d) => serializeCoAdmin(d, defaultSet));
+  const seen = new Set(allDocs.map((c) => c.email));
+  const list = allDocs.filter((c) => c.active);
 
   for (const email of envEmails) {
     if (seen.has(email)) continue;

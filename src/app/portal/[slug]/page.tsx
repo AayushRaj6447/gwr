@@ -6,6 +6,7 @@ import {
   getAdminProfile,
   getAtlasStorageStats,
   getClubSettings,
+  isAuthorizedCoAdmin,
   listAllStudents,
   listAllSubmissions,
   listAllTeams,
@@ -62,7 +63,11 @@ export default async function SecretAdminPortalPage({
 
   const portalPath = `/portal/${expectedSlug}`;
   const session = await getServerAdminSession();
-  if (!session) {
+  const stillAuthorized =
+    session &&
+    (session.role === 'superadmin' ||
+      (session.email ? await isAuthorizedCoAdmin(session.email) : false));
+  if (!session || !stillAuthorized) {
     const query = await searchParams;
     return (
       <AdminLoginForm

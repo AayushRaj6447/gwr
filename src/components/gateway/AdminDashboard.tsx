@@ -777,15 +777,21 @@ export function AdminDashboard({
     if (!draft) return;
     setSavingReviewId(submissionId);
     setAssignmentMsg(null);
+    const trimmedScore = draft.score.trim();
+    const numericScore = trimmedScore === '' ? null : Number(trimmedScore);
+    const effectiveStatus: SubmissionStatus =
+      draft.status === 'submitted' && (numericScore !== null || draft.feedback.trim().length > 0)
+        ? 'reviewed'
+        : draft.status;
     try {
       const res = await fetch('/api/admin/submissions', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: submissionId,
-          score: draft.score.trim() === '' ? null : Number(draft.score),
+          score: numericScore,
           feedback: draft.feedback,
-          status: draft.status,
+          status: effectiveStatus,
         }),
       });
       const data = (await res.json()) as {
@@ -798,6 +804,14 @@ export function AdminDashboard({
         return;
       }
       setSubmissions((prev) => prev.map((s) => (s.id === submissionId ? data.submission! : s)));
+      setReviewDrafts((prev) => ({
+        ...prev,
+        [submissionId]: {
+          score: data.submission!.score !== null ? String(data.submission!.score) : '',
+          feedback: data.submission!.feedback,
+          status: data.submission!.status,
+        },
+      }));
       setAssignmentMsg({
         kind: 'success',
         text: `Saved grade/feedback for ${data.submission.studentName} (${data.submission.studentRoll}).`,
@@ -1070,21 +1084,6 @@ export function AdminDashboard({
     }
   };
 
-  const handleToggleCoAdmin = async (ca: CoAdminAccount) => {
-    setCoAdminMsg(null);
-    const res = await fetch('/api/admin/coadmins', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: ca.id, active: !ca.active }),
-    });
-    const data = (await res.json()) as { coadmins?: CoAdminAccount[]; error?: string };
-    if (res.ok && data.coadmins) {
-      setCoAdmins(data.coadmins);
-    } else {
-      setCoAdminMsg({ kind: 'error', text: data.error || 'Could not update Co-Admin status.' });
-    }
-  };
-
   const handleDeleteCoAdmin = async (ca: CoAdminAccount) => {
     setCoAdminMsg(null);
     const res = await fetch(`/api/admin/coadmins?id=${encodeURIComponent(ca.id)}`, {
@@ -1093,8 +1092,12 @@ export function AdminDashboard({
     const data = (await res.json()) as { coadmins?: CoAdminAccount[]; error?: string };
     if (res.ok && data.coadmins) {
       setCoAdmins(data.coadmins);
+      setCoAdminMsg({
+        kind: 'success',
+        text: `Revoked Co-Admin access and removed ${ca.email} from the list.`,
+      });
     } else {
-      setCoAdminMsg({ kind: 'error', text: data.error || 'Could not remove Co-Admin.' });
+      setCoAdminMsg({ kind: 'error', text: data.error || 'Could not revoke Co-Admin.' });
     }
   };
 
@@ -2924,12 +2927,20 @@ export function AdminDashboard({
                                           step={0.5}
                                           placeholder={`Score / ${asg.maxMarks}`}
                                           value={rDraft.score}
-                                          onChange={(e) =>
+                                          onChange={(e) => {
+                                            const val = e.target.value;
                                             setReviewDrafts((prev) => ({
                                               ...prev,
-                                              [sub.id]: { ...rDraft, score: e.target.value },
-                                            }))
-                                          }
+                                              [sub.id]: {
+                                                ...rDraft,
+                                                score: val,
+                                                status:
+                                                  val.trim() !== '' && rDraft.status === 'submitted'
+                                                    ? 'reviewed'
+                                                    : rDraft.status,
+                                              },
+                                            }));
+                                          }}
                                           className="sm:col-span-2 min-h-[34px] px-2.5 rounded-lg bg-[#FAF7F2] border border-[#DED7CB] text-xs eyantra-mono"
                                         />
                                         <select
@@ -3315,62 +3326,54 @@ export function AdminDashboard({
               </form>
 
               <div className="space-y-2.5 pt-2">
-                {coAdmins.map((ca) => (
-                  <div
-                    key={ca.id}
-                    className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      ca.active
-                        ? 'bg-[#FAF7F2] border-[#E7E1D6]'
-                        : 'bg-[#F5F2EC] border-[#DED7CB] opacity-70'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-[#1C1917]">{ca.name}</span>
-                        <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
-                          Roll {ca.roll} · &apos;{ca.batch}
-                        </span>
-                        {ca.isDefaultEnv && (
-                          <span className="eyantra-mono text-[10px] font-bold text-[#0D9488]">
-                            DEFAULT
+                {coAdmins.length === 0 ? (
+                  <p className="text-xs text-[#78716C] italic">
+                    No active Co-Admins configured right now. Add a BIT Mesra email above to grant
+                    Co-Admin permissions.
+                  </p>
+                ) : (
+                  coAdmins.map((ca) => (
+                    <div
+                      key={ca.id}
+                      className="rounded-xl border border-[#E7E1D6] bg-[#FAF7F2] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[#1C1917]">{ca.name}</span>
+                          <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
+                            Roll {ca.roll} · &apos;{ca.batch}
                           </span>
-                        )}
+                          {ca.isDefaultEnv && (
+                            <span className="eyantra-mono text-[10px] font-bold text-[#0D9488]">
+                              DEFAULT
+                            </span>
+                          )}
+                        </div>
+                        <div className="eyantra-mono text-xs text-[#57534E] truncate mt-0.5">
+                          {ca.email}
+                        </div>
+                        <div className="eyantra-mono text-[10px] text-[#78716C] mt-0.5">
+                          {ca.lastLoginAt
+                            ? `Last login: ${new Date(ca.lastLoginAt).toLocaleString()}`
+                            : 'Has not signed in yet'}
+                        </div>
                       </div>
-                      <div className="eyantra-mono text-xs text-[#57534E] truncate mt-0.5">
-                        {ca.email}
-                      </div>
-                      <div className="eyantra-mono text-[10px] text-[#78716C] mt-0.5">
-                        {ca.lastLoginAt
-                          ? `Last login: ${new Date(ca.lastLoginAt).toLocaleString()}`
-                          : 'Has not signed in yet'}
-                      </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={!mongoConfigured}
-                        onClick={() => void handleToggleCoAdmin(ca)}
-                        className={`px-3 py-1.5 rounded-lg border eyantra-mono text-[10px] font-bold cursor-pointer disabled:opacity-50 ${
-                          ca.active
-                            ? 'bg-[#F0FDFA] text-[#0D9488] border-[#99F6E4]'
-                            : 'bg-white text-[#E53935] border-[#FECACA]'
-                        }`}
-                      >
-                        {ca.active ? 'Active' : 'Revoked'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!mongoConfigured}
-                        onClick={() => void handleDeleteCoAdmin(ca)}
-                        aria-label={`Remove ${ca.email}`}
-                        className="p-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#57534E] hover:text-[#E53935] border border-[#DED7CB] cursor-pointer disabled:opacity-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={!mongoConfigured}
+                          onClick={() => void handleDeleteCoAdmin(ca)}
+                          aria-label={`Revoke and remove ${ca.email}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#FEE2E2] text-[#E53935] border border-[#FECACA] eyantra-mono text-[10px] font-bold cursor-pointer disabled:opacity-50 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Revoke &amp; Remove</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </section>
           )}

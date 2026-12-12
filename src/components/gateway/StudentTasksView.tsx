@@ -388,7 +388,7 @@ export function StudentTasksView({
                       {sub && (
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full eyantra-mono text-[10px] font-bold ${
-                            sub.status === 'reviewed'
+                            sub.score !== null || sub.status === 'reviewed'
                               ? 'bg-[#F0FDFA] text-[#0D9488] border border-[#99F6E4]'
                               : sub.status === 'needs_revision'
                                 ? 'bg-[#FEF2F2] text-[#E53935] border border-[#FECACA]'
@@ -396,11 +396,15 @@ export function StudentTasksView({
                           }`}
                         >
                           <Award className="w-3 h-3" />
-                          {sub.status === 'reviewed' && sub.score !== null
-                            ? `Graded: ${sub.score}/${task.maxMarks}`
-                            : sub.status === 'needs_revision'
-                              ? 'Needs Revision'
-                              : 'Submitted'}
+                          {sub.score !== null
+                            ? sub.status === 'needs_revision'
+                              ? `Needs Revision · ${sub.score}/${task.maxMarks}`
+                              : `Graded: ${sub.score}/${task.maxMarks}`
+                            : sub.status === 'reviewed'
+                              ? 'Reviewed'
+                              : sub.status === 'needs_revision'
+                                ? 'Needs Revision'
+                                : 'Submitted'}
                         </span>
                       )}
                       <button
