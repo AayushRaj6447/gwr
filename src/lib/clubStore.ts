@@ -134,7 +134,7 @@ export async function getClubSettings(): Promise<ClubSettings> {
     return {
       restrictToRoster: true,
       maxTeamSize: 4,
-      allowStudentTeamCreation: true,
+      allowStudentTeamCreation: false,
       updatedAt: new Date(0).toISOString(),
     };
   }
@@ -144,7 +144,7 @@ export async function getClubSettings(): Promise<ClubSettings> {
     return {
       restrictToRoster: true,
       maxTeamSize: 4,
-      allowStudentTeamCreation: true,
+      allowStudentTeamCreation: false,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -154,7 +154,7 @@ export async function getClubSettings(): Promise<ClubSettings> {
       typeof doc.maxTeamSize === 'number' && doc.maxTeamSize >= 1 && doc.maxTeamSize <= 10
         ? Math.floor(doc.maxTeamSize)
         : 4,
-    allowStudentTeamCreation: doc.allowStudentTeamCreation !== false,
+    allowStudentTeamCreation: doc.allowStudentTeamCreation === true,
     updatedAt: toIsoString(doc.updatedAt),
   };
 }
@@ -588,6 +588,10 @@ export async function joinTeamByCode(params: {
   joinCode: string;
   student: StudentProfile;
 }): Promise<ClubTeam> {
+  const settings = await getClubSettings();
+  if (!settings.allowStudentTeamCreation) {
+    throw new Error('Teaming up is currently disabled by Club Admins.');
+  }
   const existingTeam = await getTeamForStudent(params.student.email);
   if (existingTeam) {
     throw new Error('You are already in a team. Leave your current team first.');
@@ -602,7 +606,6 @@ export async function joinTeamByCode(params: {
     throw new Error('Team code not found. Double check the code from your teammate.');
   }
 
-  const settings = await getClubSettings();
   const currentMembers = Array.isArray(teamDoc.memberEmails)
     ? teamDoc.memberEmails.map((e) => String(e).toLowerCase())
     : [];

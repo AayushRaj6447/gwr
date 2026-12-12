@@ -193,7 +193,7 @@ export function StudentProfileView({
   }
 
   const maxTeamSize = settings?.maxTeamSize ?? 4;
-  const allowTeamCreate = settings?.allowStudentTeamCreation ?? true;
+  const allowTeamUp = settings?.allowStudentTeamCreation ?? false;
 
   const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -702,7 +702,7 @@ export function StudentProfileView({
                   Leave Team
                 </button>
               </div>
-            ) : (
+            ) : allowTeamUp ? (
               <div className="space-y-4">
                 <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-3.5 space-y-2.5">
                   <div className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]">
@@ -727,51 +727,52 @@ export function StudentProfileView({
                   </div>
                 </div>
 
-                {allowTeamCreate ? (
-                  <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-3.5 space-y-2.5">
-                    <div className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]">
-                      Or Create a New Team
-                    </div>
-                    <input
-                      type="text"
-                      value={newTeamName}
-                      onChange={(e) => setNewTeamName(e.target.value)}
-                      placeholder="Team Name (e.g. Rover Squad Alpha)"
-                      className="w-full min-h-[38px] px-3 rounded-xl bg-white border border-[#DED7CB] text-xs"
-                    />
-                    <select
-                      value={newTeamTrack}
-                      onChange={(e) => setNewTeamTrack(e.target.value as NotesModuleKey)}
-                      className="w-full min-h-[38px] px-3 rounded-xl bg-white border border-[#DED7CB] text-xs"
-                    >
-                      {NOTES_MODULES.map((m) => (
-                        <option key={m.key} value={m.key}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={teamBusy || !newTeamName.trim()}
-                      onClick={() =>
-                        void handleTeamAction({
-                          action: 'create',
-                          name: newTeamName,
-                          track: newTeamTrack,
-                        })
-                      }
-                      className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#221D19] hover:bg-[#F26419] text-[#F5F0E8] text-xs font-bold transition cursor-pointer disabled:opacity-50"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Create Team</span>
-                    </button>
+                <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-3.5 space-y-2.5">
+                  <div className="eyantra-mono text-[10px] font-bold uppercase text-[#57534E]">
+                    Or Create a New Team
                   </div>
-                ) : (
-                  <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-3 text-xs text-[#9A3412]">
-                    Team creation is currently locked by Club Admins. Ask an admin or use an
-                    existing team join code.
-                  </div>
-                )}
+                  <input
+                    type="text"
+                    value={newTeamName}
+                    onChange={(e) => setNewTeamName(e.target.value)}
+                    placeholder="Team Name (e.g. Rover Squad Alpha)"
+                    className="w-full min-h-[38px] px-3 rounded-xl bg-white border border-[#DED7CB] text-xs"
+                  />
+                  <select
+                    value={newTeamTrack}
+                    onChange={(e) => setNewTeamTrack(e.target.value as NotesModuleKey)}
+                    className="w-full min-h-[38px] px-3 rounded-xl bg-white border border-[#DED7CB] text-xs"
+                  >
+                    {NOTES_MODULES.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={teamBusy || !newTeamName.trim()}
+                    onClick={() =>
+                      void handleTeamAction({
+                        action: 'create',
+                        name: newTeamName,
+                        track: newTeamTrack,
+                      })
+                    }
+                    className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#221D19] hover:bg-[#F26419] text-[#F5F0E8] text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Create Team</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-1.5 text-xs text-[#57534E]">
+                <p className="font-bold text-[#1C1917]">Teaming Up is Currently Disabled</p>
+                <p className="leading-relaxed">
+                  Team creation and joining are currently turned off. Club Admins can enable teaming
+                  up anytime from the ROBOLUTION Admin Panel.
+                </p>
               </div>
             )}
           </section>

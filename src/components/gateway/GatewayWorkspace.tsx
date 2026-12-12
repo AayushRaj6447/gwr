@@ -565,16 +565,6 @@ export function GatewayWorkspace() {
               oauthConfigured={oauthConfigured}
               mongoConfigured={mongoConfigured}
               onNavigateSection={(sec) => setActiveSection(sec)}
-              onOpenModule={(moduleId, subview = 'module') => {
-                setActiveSection('gateway');
-                if (subview === 'notes') {
-                  navigateTo({ view: 'notes', module: moduleId }, 'forward');
-                } else if (subview === 'simulation') {
-                  navigateTo({ view: 'simulation', module: moduleId }, 'forward');
-                } else {
-                  navigateTo({ view: 'module', module: moduleId }, 'forward');
-                }
-              }}
             />
           )}
           {activeSection === 'profile' && (

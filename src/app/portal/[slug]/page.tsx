@@ -81,7 +81,7 @@ export default async function SecretAdminPortalPage({
   const defaultSettings: ClubSettings = {
     restrictToRoster: false,
     maxTeamSize: 4,
-    allowStudentTeamCreation: true,
+    allowStudentTeamCreation: false,
     updatedAt: new Date(0).toISOString(),
   };
 

@@ -2615,12 +2615,12 @@ export function AdminDashboard({
 
                   <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-2">
                     <span className="text-xs font-extrabold text-[#1C1917] block">
-                      Student Self-Team Creation
+                      Student Teaming Up
                     </span>
                     <p className="text-[11px] text-[#57534E]">
                       {clubSettings.allowStudentTeamCreation
-                        ? 'Students can create & join teams from their Profile tab.'
-                        : 'Only Co-Admins/Super Admin can create teams right now.'}
+                        ? 'Students can create teams and join teammates via join code.'
+                        : 'Teaming up is currently paused for students; enable here when ready.'}
                     </p>
                     <button
                       type="button"
@@ -2637,8 +2637,8 @@ export function AdminDashboard({
                       }`}
                     >
                       {clubSettings.allowStudentTeamCreation
-                        ? 'Self-Creation: ALLOWED'
-                        : 'Self-Creation: ADMIN ONLY'}
+                        ? 'Teaming Up: ALLOWED'
+                        : 'Teaming Up: DISABLED'}
                     </button>
                   </div>
                 </div>
