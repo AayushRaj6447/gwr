@@ -43,10 +43,10 @@ function formatAuthError(code?: string, attempted?: string): string {
     return `Access restricted: ${attempted ? `"${attempted}" is` : 'that email is'} not a valid BIT Mesra student ID. Use btechXXXXX.2X@bitmesra.ac.in (e.g. btech10148.25@bitmesra.ac.in).`;
   }
   if (code === 'not_allowlisted') {
-    return `Testing mode active: ${attempted ? `"${attempted}" is not on the test allowlist.` : 'this account is not on the test allowlist.'} Only btech10148.25@bitmesra.ac.in is currently enabled.`;
+    return `Access restricted: ${attempted ? `"${attempted}" is not yet registered.` : 'this account is not registered on the ROBOLUTION Cadet list.'}`;
   }
   if (code === 'oauth_unconfigured') {
-    return 'Google Sign-In or MongoDB Atlas is not configured yet in server environment variables.';
+    return 'Google Sign-In is temporarily unavailable right now.';
   }
   if (code === 'google_denied') {
     return 'Google sign-in was cancelled.';
@@ -175,7 +175,7 @@ export function StudentPortalModal({
         return;
       }
       onStudentUpdated(data.student);
-      setProfileMsg({ kind: 'success', text: 'Profile saved to MongoDB Atlas.' });
+      setProfileMsg({ kind: 'success', text: 'Profile updated successfully.' });
     } catch {
       setProfileMsg({ kind: 'error', text: 'Network error while saving profile.' });
     } finally {
@@ -297,10 +297,6 @@ export function StudentPortalModal({
                 </p>
 
                 <ul className="text-xs text-[#A89F96] space-y-1 pt-1">
-                  <li>
-                    • <strong className="text-[#F26419]">Testing Mode:</strong> Currently enabled
-                    only for <code className="eyantra-mono text-[#5EEAD4]">btech10148.25@bitmesra.ac.in</code>
-                  </li>
                   <li>• Store your ROBOLUTION club profile (Branch, Track, GitHub)</li>
                   <li>• View &amp; submit module assignments and track mentor grades</li>
                 </ul>
@@ -308,11 +304,7 @@ export function StudentPortalModal({
 
               {(!oauthConfigured || !mongoConfigured) && (
                 <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-3 text-xs text-[#9A3412]">
-                  Server setup pending: configure{' '}
-                  <code className="eyantra-mono font-bold">MONGODB_URI</code>,{' '}
-                  <code className="eyantra-mono font-bold">GOOGLE_CLIENT_ID</code>,{' '}
-                  <code className="eyantra-mono font-bold">GOOGLE_CLIENT_SECRET</code>, and{' '}
-                  <code className="eyantra-mono font-bold">AUTH_SECRET</code>.
+                  Cadet sign-in is temporarily unavailable right now. Please try again later.
                 </div>
               )}
 

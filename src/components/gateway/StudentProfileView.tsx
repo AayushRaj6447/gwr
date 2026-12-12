@@ -128,11 +128,7 @@ export function StudentProfileView({
 
           {(!oauthConfigured || !mongoConfigured) && (
             <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-3 text-xs text-[#9A3412]">
-              Server setup pending: configure{' '}
-              <code className="eyantra-mono font-bold">MONGODB_URI</code>,{' '}
-              <code className="eyantra-mono font-bold">GOOGLE_CLIENT_ID</code>,{' '}
-              <code className="eyantra-mono font-bold">GOOGLE_CLIENT_SECRET</code>, and{' '}
-              <code className="eyantra-mono font-bold">AUTH_SECRET</code>.
+              Cadet sign-in is temporarily unavailable right now. Please try again later.
             </div>
           )}
 
@@ -203,7 +199,7 @@ export function StudentProfileView({
       }
       onStudentUpdated(data.student);
       setAvatarUrl(data.student.avatarUrl);
-      setProfileMsg({ kind: 'success', text: 'Profile saved to MongoDB Atlas.' });
+      setProfileMsg({ kind: 'success', text: 'Profile updated successfully.' });
     } catch {
       setProfileMsg({ kind: 'error', text: 'Network error while saving profile.' });
     } finally {
@@ -719,8 +715,7 @@ export function StudentProfileView({
               <div className="rounded-xl bg-[#FAF7F2] border border-[#E7E1D6] p-4 space-y-1.5 text-xs text-[#57534E]">
                 <p className="font-bold text-[#1C1917]">Teaming Up is Currently Disabled</p>
                 <p className="leading-relaxed">
-                  Team creation and joining are currently turned off. Club Admins can enable teaming
-                  up anytime from the ROBOLUTION Admin Panel.
+                  Team creation and joining are currently turned off for cadets.
                 </p>
               </div>
             )}

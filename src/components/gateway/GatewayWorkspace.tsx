@@ -210,7 +210,7 @@ function formatAuthError(code?: string, attemptedEmail?: string): string | undef
   if (!code) return undefined;
   const emailHint = attemptedEmail ? ` (${attemptedEmail})` : '';
   if (code === 'not_in_roster' || code === 'not_allowlisted') {
-    return `Access restricted: your BIT Mesra roll number${emailHint} is not yet whitelisted as a ROBOLUTION Cadet. Ask a ROBOLUTION Co-Admin or Super Admin to whitelist your roll/email before signing in.`;
+    return `Access restricted: your BIT Mesra roll number${emailHint} is not yet whitelisted as a ROBOLUTION Cadet. Contact ROBOLUTION coordinators before signing in.`;
   }
   if (code === 'invalid_domain') {
     return `Only official BIT Mesra student Google accounts matching btechXXXXX.2X@bitmesra.ac.in are allowed${emailHint}.`;

@@ -330,7 +330,7 @@ export function DoubtForumView({
               </h1>
               <p className="text-xs text-[#A89F96] mt-1">
                 Ask doubts about tasks, PID tuning, circuits, or OpenCV pipelines—tagged &amp;
-                archived cleanly in MongoDB Atlas.
+                saved in your ROBOLUTION workspace.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">

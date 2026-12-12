@@ -619,7 +619,7 @@ export async function createTeamForStudent(params: {
 }): Promise<ClubTeam> {
   const settings = await getClubSettings();
   if (!settings.allowStudentTeamCreation) {
-    throw new Error('Team creation is currently locked by Club Admins.');
+    throw new Error('Team creation is currently disabled.');
   }
   const existingTeam = await getTeamForStudent(params.student.email);
   if (existingTeam) {
@@ -666,7 +666,7 @@ export async function joinTeamByCode(params: {
 }): Promise<ClubTeam> {
   const settings = await getClubSettings();
   if (!settings.allowStudentTeamCreation) {
-    throw new Error('Teaming up is currently disabled by Club Admins.');
+    throw new Error('Teaming up is currently disabled.');
   }
   const existingTeam = await getTeamForStudent(params.student.email);
   if (existingTeam) {
