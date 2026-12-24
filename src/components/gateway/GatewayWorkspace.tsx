@@ -650,6 +650,47 @@ export function GatewayWorkspace() {
                 </button>
               );
             })}
+
+            <div className="pt-2 mt-2 border-t border-[#EFEAE1] space-y-1">
+              <a
+                href="/playground"
+                title="ROBOLUTION Playground"
+                className="w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-left transition text-[#57534E] border border-transparent hover:bg-[#FAF7F2] hover:text-[#F26419]"
+              >
+                <div className="w-5 h-5 flex items-center justify-center shrink-0">
+                  <Play className="w-3.5 h-3.5 text-[#F26419]" aria-hidden="true" />
+                </div>
+                <div
+                  className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                    sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <p className="text-[11px] font-bold leading-tight truncate">Playground</p>
+                  <p className="eyantra-mono text-[8.5px] leading-tight truncate text-[#78716C]">
+                    Python IDE &amp; Sim
+                  </p>
+                </div>
+              </a>
+              <a
+                href="/instructions"
+                title="Instruction Book"
+                className="w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-left transition text-[#57534E] border border-transparent hover:bg-[#FAF7F2] hover:text-[#0D9488]"
+              >
+                <div className="w-5 h-5 flex items-center justify-center shrink-0">
+                  <BookOpen className="w-3.5 h-3.5 text-[#0D9488]" aria-hidden="true" />
+                </div>
+                <div
+                  className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                    sidebarExpanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <p className="text-[11px] font-bold leading-tight truncate">Instruction Book</p>
+                  <p className="eyantra-mono text-[8.5px] leading-tight truncate text-[#78716C]">
+                    Maps &amp; Rubric
+                  </p>
+                </div>
+              </a>
+            </div>
           </nav>
 
           {/* Compact Student Identity Footer inside Sidebar */}

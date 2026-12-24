@@ -2,7 +2,8 @@ import type { NotesModuleKey } from './notesTypes';
 
 export type SubmissionStatus = 'submitted' | 'reviewed' | 'needs_revision';
 export type TaskMode = 'individual' | 'team';
-export type SubmissionFormat = 'any' | 'link' | 'text' | 'file';
+export type SubmissionFormat = 'any' | 'link' | 'text' | 'file' | 'playground';
+export type PlaygroundId = 'line-follower-pid';
 export type ForumChannel =
   | 'general'
   | 'task-doubts'
@@ -36,6 +37,8 @@ export interface StudentProfile {
 
 export interface ClubTask {
   id: string;
+  taskNumber?: number;
+  playgroundId?: PlaygroundId | '';
   title: string;
   moduleKey: string;
   taskMode: TaskMode;
@@ -52,6 +55,16 @@ export interface ClubTask {
 /** Backwards-compatible alias */
 export type ClubAssignment = ClubTask;
 
+export interface PlaygroundEvalBreakdown {
+  completion: number;
+  accuracy: number;
+  speed: number;
+  smoothness: number;
+  elapsedSec: number;
+  progressPct: number;
+  maeCm: number;
+}
+
 export interface TaskSubmission {
   id: string;
   assignmentId: string;
@@ -66,6 +79,11 @@ export interface TaskSubmission {
   attachmentName: string;
   attachmentType: string;
   attachmentDataUrl: string;
+  attempts?: number;
+  bestScore?: number | null;
+  latestScore?: number | null;
+  code?: string;
+  evalBreakdown?: PlaygroundEvalBreakdown | null;
   status: SubmissionStatus;
   score: number | null;
   feedback: string;

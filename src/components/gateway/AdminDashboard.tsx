@@ -2584,6 +2584,7 @@ export function AdminDashboard({
                         <option value="link">Submit: Link / URL Only</option>
                         <option value="text">Submit: Written Text / Code</option>
                         <option value="file">Submit: File Upload (&lt;= 450 KB)</option>
+                        <option value="playground">Submit: ROBOLUTION Playground (Auto-Scored)</option>
                       </select>
                       <input
                         id="asg-due"
@@ -2694,7 +2695,9 @@ export function AdminDashboard({
                                       ? 'Text / Code'
                                       : asg.submissionFormat === 'file'
                                         ? 'File Upload'
-                                        : 'Any Format'}
+                                        : asg.submissionFormat === 'playground'
+                                          ? 'Playground PID'
+                                          : 'Any Format'}
                                 </span>
                                 <span className="eyantra-mono text-[10px] font-bold text-[#0D9488]">
                                   {asg.maxMarks} PTS
@@ -2820,6 +2823,7 @@ export function AdminDashboard({
                                   <option value="link">Submit: Link / URL Only</option>
                                   <option value="text">Submit: Written Text / Code</option>
                                   <option value="file">Submit: File Upload (&lt;= 450 KB)</option>
+                                  <option value="playground">Submit: ROBOLUTION Playground (Auto-Scored)</option>
                                 </select>
                                 <input
                                   type="date"
@@ -2923,8 +2927,23 @@ export function AdminDashboard({
                                           </div>
                                           {sub.notes && (
                                             <div className="rounded-lg bg-[#FAF7F2] border border-[#E7E1D6] px-2.5 py-2 text-[11px] text-[#1C1917] whitespace-pre-wrap break-words">
+                                              {typeof sub.attempts === 'number' && (
+                                                <div className="eyantra-mono text-[10px] font-bold text-[#F26419] mb-1">
+                                                  Attempts: {sub.attempts} · Best Score: {sub.bestScore ?? sub.score ?? 0}
+                                                </div>
+                                              )}
                                               {sub.notes}
                                             </div>
+                                          )}
+                                          {sub.code && (
+                                            <details className="rounded-lg bg-[#1C1917] border border-[#3B332D] px-2.5 py-1.5 text-[11px] text-[#F5F5F4]">
+                                              <summary className="cursor-pointer eyantra-mono text-[10px] font-bold text-[#F26419]">
+                                                View Submitted Python Code ({sub.code.length} chars)
+                                              </summary>
+                                              <pre className="mt-2 max-h-48 overflow-auto font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap">
+                                                {sub.code}
+                                              </pre>
+                                            </details>
                                           )}
                                         </div>
                                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">

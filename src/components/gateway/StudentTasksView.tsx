@@ -1,27 +1,24 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
-  Award,
-  CheckCircle2,
+  BookOpen,
   ClipboardList,
-  Download,
-  ExternalLink,
-  HelpCircle,
+  Code2,
   Loader2,
   LogIn,
   Paperclip,
+  Play,
   Send,
-  Users,
   X,
 } from 'lucide-react';
 import { CornerBrackets } from './CornerBrackets';
-import {
-  formatCategoryLabel,
-  type AssignmentSubmission,
-  type ClubAssignment,
-  type ClubTeam,
-  type StudentProfile,
+import type {
+  AssignmentSubmission,
+  ClubAssignment,
+  ClubTeam,
+  StudentProfile,
 } from '@/lib/clubTypes';
 
 interface SubmissionDraft {
@@ -39,19 +36,14 @@ interface StudentTasksViewProps {
   onGoToProfile: () => void;
 }
 
-type StatusFilter = 'all' | 'pending' | 'submitted' | 'reviewed' | 'needs_revision';
-
 export function StudentTasksView({
   student,
-  team,
   onAskDoubtForTask,
-  onGoToProfile,
 }: StudentTasksViewProps) {
   const [tasks, setTasks] = useState<ClubAssignment[]>([]);
   const [submissions, setSubmissions] = useState<AssignmentSubmission[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [moduleFilter, setModuleFilter] = useState<string>('all');
+  const [activeManualTask, setActiveManualTask] = useState<ClubAssignment | null>(null);
   const [subDrafts, setSubDrafts] = useState<Record<string, SubmissionDraft>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [taskMsg, setTaskMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -96,23 +88,6 @@ export function StudentTasksView({
     };
   }, [student]);
 
-  const categories = useMemo(
-    () => Array.from(new Set(tasks.map((t) => t.moduleKey).filter(Boolean))),
-    [tasks]
-  );
-
-  const filteredTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      if (moduleFilter !== 'all' && t.moduleKey !== moduleFilter) return false;
-      const sub = submissions.find((s) => s.assignmentId === t.id);
-      if (statusFilter === 'pending') return !sub;
-      if (statusFilter === 'submitted') return sub?.status === 'submitted';
-      if (statusFilter === 'reviewed') return sub?.status === 'reviewed';
-      if (statusFilter === 'needs_revision') return sub?.status === 'needs_revision';
-      return true;
-    });
-  }, [tasks, submissions, statusFilter, moduleFilter]);
-
   if (!student) {
     return (
       <div className="flex-1 min-h-0 flex items-center justify-center p-6">
@@ -121,16 +96,25 @@ export function StudentTasksView({
           <ClipboardList className="w-9 h-9 text-[#F26419] mx-auto" />
           <h2 className="text-lg font-extrabold">Sign in to view your Club Tasks</h2>
           <p className="text-xs text-[#57534E]">
-            Sign in with your BIT Mesra Google account to view module tasks, submit solutions, and
-            track mentor feedback.
+            Sign in with your BIT Mesra Google account to access ROBOLUTION tasks, open Playground
+            challenges, and view your scores.
           </p>
-          <a
-            href="/api/auth/google"
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#F26419] hover:bg-[#EA580C] text-white text-xs font-bold"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>Sign In with BIT Mesra Google</span>
-          </a>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <a
+              href="/api/auth/google"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#F26419] hover:bg-[#EA580C] text-white text-xs font-bold"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Sign In with BIT Mesra Google</span>
+            </a>
+            <Link
+              href="/instructions"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#D6CEC0] bg-[#FAF7F2] text-[#1C1917] text-xs font-bold hover:border-[#F26419]"
+            >
+              <BookOpen className="w-4 h-4 text-[#F26419]" />
+              <span>Instruction Book</span>
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -142,7 +126,7 @@ export function StudentTasksView({
     if (file.size > 450 * 1024) {
       setTaskMsg({
         kind: 'error',
-        text: 'Direct file upload limit is 450 KB. For larger files (PPTs, videos, big PDFs), upload to Google Drive / GitHub and paste the link.',
+        text: 'Direct file upload limit is 450 KB. For larger files, paste a Drive or GitHub link.',
       });
       return;
     }
@@ -216,7 +200,8 @@ export function StudentTasksView({
           clearAttachment: false,
         },
       }));
-      setTaskMsg({ kind: 'success', text: 'Task submission saved! Mentors can review it now.' });
+      setTaskMsg({ kind: 'success', text: 'Submission saved successfully.' });
+      setActiveManualTask(null);
     } catch {
       setTaskMsg({ kind: 'error', text: 'Network error while submitting task.' });
     } finally {
@@ -224,377 +209,295 @@ export function StudentTasksView({
     }
   };
 
-  const reviewedCount = submissions.filter((s) => s.status === 'reviewed').length;
-  const submittedCount = submissions.length;
-
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-5xl mx-auto space-y-5 pb-8">
-        {/* Header Banner */}
+        {/* Compact Header */}
         <section className="relative bg-[#221D19] border border-[#3A322B] rounded-2xl p-5 sm:p-6 text-[#F5F0E8] shadow-lg">
           <CornerBrackets color="#F26419" />
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <span className="eyantra-mono text-[10px] font-bold tracking-[0.16em] uppercase text-[#F26419]">
-                ROBOLUTION // DELIVERABLES &amp; SUBMISSIONS
+                ROBOLUTION // CHALLENGES
               </span>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight mt-1">Club Tasks</h1>
+              <h1 className="text-xl sm:text-2xl font-black tracking-tight mt-1">Tasks</h1>
               <p className="text-xs text-[#A89F96] mt-1">
-                Submit GitHub repos, Google Drive reports, or demo links for individual and team
-                tasks.
+                Read task guidelines in the Instruction Book, then write and submit your code in
+                ROBOLUTION Playground.
               </p>
             </div>
-            <div className="flex items-center gap-3 eyantra-mono text-xs shrink-0">
-              <div className="rounded-xl bg-[#181411] border border-[#3A322B] px-3.5 py-2 text-center">
-                <div className="text-[9px] text-[#8C8279] uppercase">Submitted</div>
-                <div className="text-base font-bold text-[#F26419]">
-                  {submittedCount}/{tasks.length}
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#181411] border border-[#3A322B] px-3.5 py-2 text-center">
-                <div className="text-[9px] text-[#8C8279] uppercase">Reviewed</div>
-                <div className="text-base font-bold text-[#14B8A6]">{reviewedCount}</div>
-              </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <Link
+                href="/instructions"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#181411] hover:bg-[#3A322B] border border-[#473E36] text-[#F5F0E8] text-xs font-bold transition-colors"
+              >
+                <BookOpen className="w-4 h-4 text-[#F26419]" />
+                <span>Instruction Book</span>
+              </Link>
+              <Link
+                href="/playground"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#F26419] hover:bg-[#d9530e] text-white text-xs font-bold transition-colors"
+              >
+                <Code2 className="w-4 h-4" />
+                <span>ROBOLUTION Playground</span>
+              </Link>
             </div>
           </div>
         </section>
 
-        {/* Filters */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-[#E7E1D6] rounded-2xl p-3 shadow-sm">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { key: 'all', label: 'All Tasks' },
-                { key: 'pending', label: 'Pending' },
-                { key: 'submitted', label: 'Submitted' },
-                { key: 'reviewed', label: 'Reviewed' },
-                { key: 'needs_revision', label: 'Needs Revision' },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setStatusFilter(f.key)}
-                className={`px-3 py-1.5 rounded-lg eyantra-mono text-[11px] font-bold transition cursor-pointer ${
-                  statusFilter === f.key
-                    ? 'bg-[#221D19] text-[#F5F0E8]'
-                    : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB] hover:border-[#F26419]'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <select
-            value={moduleFilter}
-            onChange={(e) => setModuleFilter(e.target.value)}
-            aria-label="Filter tasks by category"
-            className="min-h-[36px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs font-semibold"
-          >
-            <option value="all">All Categories</option>
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {formatCategoryLabel(cat)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {taskMsg && (
+        {taskMsg && !activeManualTask && (
           <div
-            role="status"
-            className={`rounded-xl p-3.5 text-xs flex items-center gap-2 ${
+            className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
               taskMsg.kind === 'success'
-                ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#115E59]'
-                : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-red-50 border-red-200 text-red-700'
             }`}
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{taskMsg.text}</span>
+            {taskMsg.text}
           </div>
         )}
 
-        {!loaded ? (
-          <div className="rounded-2xl bg-white border border-[#E7E1D6] p-8 flex items-center justify-center gap-2 text-xs eyantra-mono text-[#78716C]">
-            <Loader2 className="w-4 h-4 animate-spin text-[#F26419]" />
-            <span>Loading tasks...</span>
-          </div>
-        ) : filteredTasks.length === 0 ? (
-          <div className="rounded-2xl bg-white border border-[#E7E1D6] p-8 text-center text-xs text-[#78716C]">
-            No tasks match this filter right now.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {filteredTasks.map((task) => {
-              const sub = submissions.find((s) => s.assignmentId === task.id);
-              const draft: SubmissionDraft = subDrafts[task.id] ?? {
-                url: '',
-                notes: '',
-                attachmentName: '',
-                attachmentDataUrl: '',
-              };
-              const modLabel = formatCategoryLabel(task.moduleKey);
-              const format = task.submissionFormat ?? 'any';
-              const missingTeamForTeamTask = task.taskMode === 'team' && !team;
+        {/* Minimal Tasks Table: ONLY Task Number, Task Name, Score, Attempts, Submission */}
+        <section className="relative rounded-2xl bg-white border border-[#E7E1D6] shadow-sm overflow-hidden">
+          <CornerBrackets color="#F26419" />
+          {!loaded ? (
+            <div className="p-8 text-center text-xs text-[#78716C] flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#F26419]" />
+              <span>Loading tasks...</span>
+            </div>
+          ) : tasks.length === 0 ? (
+            <div className="p-10 text-center text-xs text-[#78716C]">
+              No active tasks published yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#E7E1D6] bg-[#FAF7F2] eyantra-mono text-[10.5px] font-bold uppercase tracking-wider text-[#78716C]">
+                    <th className="py-3.5 px-4 sm:px-5 w-24">Task No.</th>
+                    <th className="py-3.5 px-4">Task Name</th>
+                    <th className="py-3.5 px-4 w-32">Score</th>
+                    <th className="py-3.5 px-4 w-28">Attempts</th>
+                    <th className="py-3.5 px-4 sm:px-5 text-right w-48">Submission</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFE8DC] text-xs sm:text-sm">
+                  {tasks.map((task, idx) => {
+                    const sub = submissions.find((s) => s.assignmentId === task.id);
+                    const displayNum = task.taskNumber ?? idx + 1;
+                    const bestScore = sub?.bestScore ?? sub?.score ?? null;
+                    const isPlayground = task.submissionFormat === 'playground';
+                    const attemptsDisplay = isPlayground
+                      ? sub?.attempts ?? 0
+                      : sub
+                        ? 1
+                        : 0;
 
-              return (
-                <article
-                  key={task.id}
-                  className="relative bg-white border border-[#E7E1D6] border-t-[3px] border-t-[#0D9488] rounded-2xl p-5 shadow-sm space-y-3"
-                >
-                  <CornerBrackets color="#0D9488" />
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#221D19] text-[#F5F0E8]">
-                          {modLabel}
-                        </span>
-                        <span
-                          className={`eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded inline-flex items-center gap-1 ${
-                            task.taskMode === 'team'
-                              ? 'bg-[#F0FDFA] text-[#0D9488] border border-[#99F6E4]'
-                              : 'bg-[#FAF7F2] text-[#57534E] border border-[#DED7CB]'
-                          }`}
-                        >
-                          {task.taskMode === 'team' && <Users className="w-3 h-3" />}
-                          {task.taskMode === 'team' ? 'TEAM TASK' : 'INDIVIDUAL'}
-                        </span>
-                        <span className="eyantra-mono text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-[#DED7CB] text-[#57534E] uppercase">
-                          {format === 'link'
-                            ? 'LINK'
-                            : format === 'text'
-                              ? 'TEXT / CODE'
-                              : format === 'file'
-                                ? 'FILE (<=450KB)'
-                                : 'LINK / TEXT / FILE'}
-                        </span>
-                        <span className="eyantra-mono text-[10px] font-bold text-[#F26419]">
-                          {task.maxMarks} PTS
-                        </span>
-                        {task.dueDate && (
-                          <span className="eyantra-mono text-[10px] text-[#78716C]">
-                            Due: {task.dueDate}
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="text-base font-extrabold text-[#1C1917]">{task.title}</h2>
-                      {task.description && (
-                        <p className="text-xs text-[#57534E] leading-relaxed">{task.description}</p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {sub && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full eyantra-mono text-[10px] font-bold ${
-                            sub.score !== null || sub.status === 'reviewed'
-                              ? 'bg-[#F0FDFA] text-[#0D9488] border border-[#99F6E4]'
-                              : sub.status === 'needs_revision'
-                                ? 'bg-[#FEF2F2] text-[#E53935] border border-[#FECACA]'
-                                : 'bg-[#FFF7ED] text-[#F26419] border border-[#FED7AA]'
-                          }`}
-                        >
-                          <Award className="w-3 h-3" />
-                          {sub.score !== null
-                            ? sub.status === 'needs_revision'
-                              ? `Needs Revision · ${sub.score}/${task.maxMarks}`
-                              : `Graded: ${sub.score}/${task.maxMarks}`
-                            : sub.status === 'reviewed'
-                              ? 'Reviewed'
-                              : sub.status === 'needs_revision'
-                                ? 'Needs Revision'
-                                : 'Submitted'}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onAskDoubtForTask(task.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF7F2] hover:bg-[#221D19] text-[#1C1917] hover:text-[#F5F0E8] border border-[#DED7CB] eyantra-mono text-[10px] font-bold transition cursor-pointer"
+                    return (
+                      <tr
+                        key={task.id}
+                        className="hover:bg-[#FAF7F2]/70 transition-colors"
                       >
-                        <HelpCircle className="w-3 h-3 text-[#F26419]" />
-                        <span>Ask Doubt</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {task.resourceUrl && (
-                    <a
-                      href={task.resourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 eyantra-mono text-[11px] font-bold text-[#0D9488] hover:underline"
-                    >
-                      <span>Reference / Starter Material</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-
-                  {sub && task.taskMode === 'team' && (
-                    <div className="text-[11px] eyantra-mono text-[#57534E]">
-                      Team submission ({sub.teamName || team?.name}) · last updated by{' '}
-                      <strong>{sub.studentName}</strong>
-                    </div>
-                  )}
-
-                  {sub?.feedback && (
-                    <div className="rounded-xl bg-[#F0FDFA] border border-[#99F6E4] px-3.5 py-2.5 text-xs text-[#115E59]">
-                      <strong className="eyantra-mono text-[10px] uppercase">
-                        Mentor Feedback:
-                      </strong>{' '}
-                      {sub.feedback}
-                    </div>
-                  )}
-
-                  {missingTeamForTeamTask ? (
-                    <div className="rounded-xl bg-[#FFF7ED] border border-[#FED7AA] p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9A3412]">
-                      <span>
-                        This is a <strong>Team Task</strong>. Create or join a team first to submit.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={onGoToProfile}
-                        className="px-3 py-1 rounded-lg bg-[#F26419] text-white text-xs font-bold cursor-pointer"
-                      >
-                        Go to Team Up →
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5 pt-1">
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                        {(format === 'any' || format === 'link') && (
-                          <input
-                            type="url"
-                            placeholder={
-                              format === 'link'
-                                ? 'Submission Link (GitHub repo, Google Drive, video link) *'
-                                : 'Link / URL (optional — GitHub, Drive, Colab, video)...'
-                            }
-                            value={draft.url}
-                            onChange={(e) =>
-                              setSubDrafts((prev) => ({
-                                ...prev,
-                                [task.id]: { ...draft, url: e.target.value },
-                              }))
-                            }
-                            className={`${
-                              format === 'link' ? 'sm:col-span-6' : 'sm:col-span-12'
-                            } min-h-[38px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs`}
-                          />
-                        )}
-
-                        {format === 'link' && (
-                          <input
-                            type="text"
-                            placeholder="Optional notes..."
-                            value={draft.notes}
-                            onChange={(e) =>
-                              setSubDrafts((prev) => ({
-                                ...prev,
-                                [task.id]: { ...draft, notes: e.target.value },
-                              }))
-                            }
-                            className="sm:col-span-4 min-h-[38px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                          />
-                        )}
-
-                        {format !== 'link' && (
-                          <textarea
-                            rows={format === 'text' ? 3 : 2}
-                            placeholder={
-                              format === 'text'
-                                ? 'Write your solution, observations, or code snippet here *'
-                                : format === 'file'
-                                  ? 'Optional description / notes for your attached file...'
-                                  : 'Written answer, observations, code snippet, or notes (optional)...'
-                            }
-                            value={draft.notes}
-                            onChange={(e) =>
-                              setSubDrafts((prev) => ({
-                                ...prev,
-                                [task.id]: { ...draft, notes: e.target.value },
-                              }))
-                            }
-                            className="sm:col-span-12 p-2.5 rounded-xl bg-[#FAF7F2] border border-[#DED7CB] text-xs"
-                          />
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        {(format === 'any' || format === 'file') ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#F2EBE0] border border-[#DED7CB] eyantra-mono text-[10px] font-bold text-[#1C1917] cursor-pointer">
-                              <Paperclip className="w-3.5 h-3.5 text-[#F26419]" />
-                              <span>
-                                {draft.attachmentName ? 'Replace File' : 'Attach File (<= 450 KB)'}
-                              </span>
-                              <input
-                                type="file"
-                                accept=".pdf,.txt,.csv,.json,.zip,.ino,.py,.c,.cpp,.png,.jpg,.jpeg,.webp"
-                                onChange={(e) => {
-                                  handlePickSubmissionFile(task.id, e.target.files?.[0]);
-                                  e.target.value = '';
-                                }}
-                                className="hidden"
-                              />
-                            </label>
-
-                            {draft.attachmentName && !draft.clearAttachment && (
-                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F0FDFA] border border-[#99F6E4] text-[10px] eyantra-mono font-bold text-[#0D9488]">
-                                <span className="max-w-[150px] truncate">{draft.attachmentName}</span>
-                                {draft.attachmentDataUrl && (
-                                  <a
-                                    href={draft.attachmentDataUrl}
-                                    download={draft.attachmentName}
-                                    title="Download attached file"
-                                    className="hover:text-[#1C1917]"
-                                  >
-                                    <Download className="w-3 h-3" />
-                                  </a>
-                                )}
-                                <button
-                                  type="button"
-                                  title="Remove attachment"
-                                  onClick={() =>
-                                    setSubDrafts((prev) => ({
-                                      ...prev,
-                                      [task.id]: {
-                                        ...draft,
-                                        attachmentName: '',
-                                        attachmentDataUrl: '',
-                                        clearAttachment: true,
-                                      },
-                                    }))
-                                  }
-                                  className="hover:text-[#E53935] cursor-pointer"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span />
-                        )}
-
-                        <button
-                          type="button"
-                          disabled={submittingId === task.id}
-                          onClick={() => void handleSubmitTask(task.id)}
-                          className="ml-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>{sub ? 'Update Submission' : 'Submit Task'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
+                        <td className="py-4 px-4 sm:px-5 eyantra-mono font-bold text-[#F26419]">
+                          #{String(displayNum).padStart(2, '0')}
+                        </td>
+                        <td className="py-4 px-4 font-bold text-[#1C1917]">
+                          {task.title}
+                        </td>
+                        <td className="py-4 px-4 eyantra-mono font-semibold">
+                          {bestScore !== null ? (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs">
+                              {bestScore} / {task.maxMarks}
+                            </span>
+                          ) : (
+                            <span className="text-[#78716C] text-xs">-- / {task.maxMarks}</span>
+                          )}
+                        </td>
+                        <td className="py-4 px-4 eyantra-mono text-xs font-semibold text-[#57534E]">
+                          {attemptsDisplay}
+                        </td>
+                        <td className="py-4 px-4 sm:px-5 text-right">
+                          {isPlayground ? (
+                            <Link
+                              href={`/playground?taskId=${encodeURIComponent(task.id)}`}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#F26419] hover:bg-[#d9530e] text-white text-xs font-bold transition-colors"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              <span>{sub ? 'Open Playground' : 'Write Code'}</span>
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTaskMsg(null);
+                                setActiveManualTask(task);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#221D19] hover:bg-[#F26419] text-white text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>{sub ? 'Update' : 'Submit'}</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       </div>
+
+      {/* Clean Modal for non-playground tasks */}
+      {activeManualTask && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="relative w-full max-w-lg rounded-2xl bg-white border border-[#E7E1D6] p-5 shadow-xl space-y-4">
+            <CornerBrackets color="#F26419" />
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="eyantra-mono text-[10px] font-bold uppercase text-[#F26419]">
+                  Task Submission
+                </span>
+                <h2 className="text-base font-extrabold text-[#1C1917]">
+                  {activeManualTask.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveManualTask(null)}
+                aria-label="Close submission modal"
+                className="p-1.5 rounded-lg border border-[#E7E1D6] text-[#57534E] hover:text-[#1C1917] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {taskMsg && (
+              <div
+                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                  taskMsg.kind === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                {taskMsg.text}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              {(activeManualTask.submissionFormat === 'any' ||
+                activeManualTask.submissionFormat === 'link') && (
+                <div>
+                  <label className="block font-bold text-[#57534E] mb-1">
+                    Submission Link (GitHub / Drive / Video)
+                  </label>
+                  <input
+                    type="url"
+                    value={subDrafts[activeManualTask.id]?.url ?? ''}
+                    onChange={(e) =>
+                      setSubDrafts((prev) => ({
+                        ...prev,
+                        [activeManualTask.id]: {
+                          ...(prev[activeManualTask.id] ?? {
+                            url: '',
+                            notes: '',
+                            attachmentName: '',
+                            attachmentDataUrl: '',
+                          }),
+                          url: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="https://..."
+                    className="w-full rounded-xl border border-[#DED7CB] bg-[#FAF7F2] px-3 py-2 text-xs"
+                  />
+                </div>
+              )}
+
+              {(activeManualTask.submissionFormat === 'any' ||
+                activeManualTask.submissionFormat === 'text') && (
+                <div>
+                  <label className="block font-bold text-[#57534E] mb-1">
+                    Notes / Text Response
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={subDrafts[activeManualTask.id]?.notes ?? ''}
+                    onChange={(e) =>
+                      setSubDrafts((prev) => ({
+                        ...prev,
+                        [activeManualTask.id]: {
+                          ...(prev[activeManualTask.id] ?? {
+                            url: '',
+                            notes: '',
+                            attachmentName: '',
+                            attachmentDataUrl: '',
+                          }),
+                          notes: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="Write your notes or solution summary..."
+                    className="w-full rounded-xl border border-[#DED7CB] bg-[#FAF7F2] px-3 py-2 text-xs"
+                  />
+                </div>
+              )}
+
+              {(activeManualTask.submissionFormat === 'any' ||
+                activeManualTask.submissionFormat === 'file') && (
+                <div>
+                  <label className="block font-bold text-[#57534E] mb-1">
+                    Attachment (&lt;= 450 KB)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#DED7CB] bg-[#FAF7F2] text-xs font-semibold cursor-pointer hover:border-[#F26419]">
+                    <Paperclip className="w-3.5 h-3.5 text-[#F26419]" />
+                    <span>
+                      {subDrafts[activeManualTask.id]?.attachmentName || 'Choose File'}
+                    </span>
+                    <input
+                      type="file"
+                      className="hidden"
+                      onChange={(e) =>
+                        handlePickSubmissionFile(activeManualTask.id, e.target.files?.[0])
+                      }
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-[#EFE8DC]">
+              <button
+                type="button"
+                onClick={() => {
+                  const tid = activeManualTask.id;
+                  setActiveManualTask(null);
+                  onAskDoubtForTask(tid);
+                }}
+                className="text-xs font-semibold text-[#57534E] hover:text-[#F26419] cursor-pointer"
+              >
+                Ask doubt about this task →
+              </button>
+
+              <button
+                type="button"
+                disabled={submittingId === activeManualTask.id}
+                onClick={() => void handleSubmitTask(activeManualTask.id)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F26419] hover:bg-[#d9530e] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+              >
+                {submittingId === activeManualTask.id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>Save Submission</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

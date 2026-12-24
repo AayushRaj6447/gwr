@@ -13,12 +13,15 @@ import {
   type ClubSettings,
   type ClubTeam,
   type ClubTeamMember,
+  type PlaygroundEvalBreakdown,
+  type PlaygroundId,
   type StudentProfile,
   type SubmissionFormat,
   type SubmissionStatus,
   type TaskMode,
   type CoAdminAccount,
 } from './clubTypes';
+import type { LineFollowerEvalResult } from './lineFollowerEngine';
 import { isNotesModuleKey, type NotesModuleKey } from './notesTypes';
 
 function toIsoString(val: unknown): string {
@@ -49,8 +52,21 @@ function sanitizeCategory(raw: unknown, fallback = 'General'): string {
 }
 
 function sanitizeSubmissionFormat(raw: unknown): SubmissionFormat {
-  if (raw === 'link' || raw === 'text' || raw === 'file' || raw === 'any') return raw;
+  if (
+    raw === 'link' ||
+    raw === 'text' ||
+    raw === 'file' ||
+    raw === 'playground' ||
+    raw === 'any'
+  ) {
+    return raw;
+  }
   return 'any';
+}
+
+function sanitizePlaygroundId(raw: unknown): PlaygroundId | '' {
+  if (raw === 'line-follower-pid') return 'line-follower-pid';
+  return '';
 }
 
 const ALLOWED_ATTACHMENT_MIMES = new Set([
@@ -143,8 +159,16 @@ function serializeStudent(doc: WithId<Document>): StudentProfile {
 
 function serializeAssignment(doc: WithId<Document>): ClubAssignment {
   const taskMode: TaskMode = doc.taskMode === 'team' ? 'team' : 'individual';
+  const taskNumber =
+    typeof doc.taskNumber === 'number' && Number.isFinite(doc.taskNumber) && doc.taskNumber > 0
+      ? Math.floor(doc.taskNumber)
+      : undefined;
+  const playgroundId = sanitizePlaygroundId(doc.playgroundId);
+
   return {
     id: doc._id.toString(),
+    ...(taskNumber !== undefined ? { taskNumber } : {}),
+    ...(playgroundId ? { playgroundId } : {}),
     title: String(doc.title ?? ''),
     moduleKey: sanitizeCategory(doc.moduleKey, 'General'),
     taskMode,
@@ -163,6 +187,19 @@ function serializeSubmission(doc: WithId<Document>): AssignmentSubmission {
   const rawStatus = doc.status;
   const status: SubmissionStatus =
     rawStatus === 'reviewed' || rawStatus === 'needs_revision' ? rawStatus : 'submitted';
+  const rawEval = doc.evalBreakdown as Record<string, unknown> | undefined;
+  const evalBreakdown: PlaygroundEvalBreakdown | null =
+    rawEval && typeof rawEval === 'object'
+      ? {
+          completion: Number(rawEval.completion ?? 0),
+          accuracy: Number(rawEval.accuracy ?? 0),
+          speed: Number(rawEval.speed ?? 0),
+          smoothness: Number(rawEval.smoothness ?? 0),
+          elapsedSec: Number(rawEval.elapsedSec ?? 0),
+          progressPct: Number(rawEval.progressPct ?? 0),
+          maeCm: Number(rawEval.maeCm ?? 0),
+        }
+      : null;
 
   return {
     id: doc._id.toString(),
@@ -178,6 +215,11 @@ function serializeSubmission(doc: WithId<Document>): AssignmentSubmission {
     attachmentName: String(doc.attachmentName ?? ''),
     attachmentType: String(doc.attachmentType ?? ''),
     attachmentDataUrl: String(doc.attachmentDataUrl ?? ''),
+    ...(typeof doc.attempts === 'number' ? { attempts: doc.attempts } : {}),
+    ...(typeof doc.bestScore === 'number' ? { bestScore: doc.bestScore } : {}),
+    ...(typeof doc.latestScore === 'number' ? { latestScore: doc.latestScore } : {}),
+    ...(typeof doc.code === 'string' ? { code: doc.code } : {}),
+    ...(evalBreakdown ? { evalBreakdown } : {}),
     status,
     score: typeof doc.score === 'number' ? doc.score : null,
     feedback: String(doc.feedback ?? ''),
@@ -845,9 +887,61 @@ export async function adminDeleteTeam(teamId: string): Promise<boolean> {
 // ============================================================================
 // TASKS & SUBMISSIONS
 // ============================================================================
+async function ensureDefaultTask1Seed(): Promise<void> {
+  if (!isMongoConfigured()) return;
+  const db = await getClubDb();
+  const settingsDoc = await db
+    .collection('club_settings')
+    .findOne({ _id: 'global' as unknown as ObjectId });
+  if (settingsDoc?.task1Seeded) return;
+
+  const existing = await db
+    .collection('assignments')
+    .findOne({ playgroundId: 'line-follower-pid' });
+
+  if (!existing) {
+    const now = new Date();
+    await db.collection('assignments').insertOne({
+      taskNumber: 1,
+      playgroundId: 'line-follower-pid',
+      title: 'Autonomous Line Follower Bot (PID)',
+      moduleKey: 'Control Systems',
+      taskMode: 'individual' as TaskMode,
+      submissionFormat: 'playground' as SubmissionFormat,
+      description:
+        'Program the 5-sensor differential-drive PID controller in Python inside ROBOLUTION Playground to navigate the official track from Start T-bar to Finish T-bar.',
+      dueDate: '',
+      maxMarks: 100,
+      resourceUrl: '/instructions',
+      published: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  await db
+    .collection('club_settings')
+    .updateOne(
+      { _id: 'global' as unknown as ObjectId },
+      { $set: { task1Seeded: true }, $setOnInsert: { restrictToRoster: true, maxTeamSize: 4, allowStudentTeamCreation: false, updatedAt: new Date() } },
+      { upsert: true }
+    );
+}
+
+export async function getPlaygroundTask(
+  playgroundId: PlaygroundId = 'line-follower-pid'
+): Promise<ClubAssignment | null> {
+  if (!isMongoConfigured()) return null;
+  await ensureDefaultTask1Seed();
+  const db = await getClubDb();
+  const doc = await db.collection('assignments').findOne({ playgroundId, published: true });
+  return doc ? serializeAssignment(doc) : null;
+}
+
 export async function listAssignments(options?: {
   includeUnpublished?: boolean;
 }): Promise<ClubAssignment[]> {
+  await ensureDefaultTask1Seed();
   const db = await getClubDb();
   const filter = options?.includeUnpublished ? {} : { published: true };
   const docs = await db
@@ -856,7 +950,13 @@ export async function listAssignments(options?: {
     .sort({ createdAt: -1 })
     .limit(200)
     .toArray();
-  return docs.map(serializeAssignment);
+  const serialized = docs.map(serializeAssignment);
+  return serialized.sort((a, b) => {
+    const na = a.taskNumber ?? Number.MAX_SAFE_INTEGER;
+    const nb = b.taskNumber ?? Number.MAX_SAFE_INTEGER;
+    if (na !== nb) return na - nb;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
 }
 
 export async function createAssignment(raw: Record<string, unknown>): Promise<ClubAssignment> {
@@ -867,6 +967,15 @@ export async function createAssignment(raw: Record<string, unknown>): Promise<Cl
   const moduleKey = sanitizeCategory(raw.moduleKey, 'General');
   const taskMode: TaskMode = raw.taskMode === 'team' ? 'team' : 'individual';
   const submissionFormat = sanitizeSubmissionFormat(raw.submissionFormat);
+  const playgroundId =
+    submissionFormat === 'playground'
+      ? sanitizePlaygroundId(raw.playgroundId) || 'line-follower-pid'
+      : '';
+  const taskNumRaw = Number(raw.taskNumber);
+  const taskNumber =
+    Number.isFinite(taskNumRaw) && taskNumRaw >= 1 && taskNumRaw <= 999
+      ? Math.floor(taskNumRaw)
+      : undefined;
   const description =
     typeof raw.description === 'string' ? raw.description.trim().slice(0, 2000) : '';
   const dueDate = typeof raw.dueDate === 'string' ? raw.dueDate.trim().slice(0, 40) : '';
@@ -875,12 +984,17 @@ export async function createAssignment(raw: Record<string, unknown>): Promise<Cl
     Number.isFinite(maxMarksRaw) && maxMarksRaw > 0 && maxMarksRaw <= 1000
       ? Math.round(maxMarksRaw)
       : 100;
-  const resourceUrl = sanitizeHttpUrl(raw.resourceUrl, 500);
+  const resourceUrl =
+    typeof raw.resourceUrl === 'string' && raw.resourceUrl.trim().startsWith('/')
+      ? raw.resourceUrl.trim().slice(0, 200)
+      : sanitizeHttpUrl(raw.resourceUrl, 500);
   const published = typeof raw.published === 'boolean' ? raw.published : true;
 
   const db = await getClubDb();
   const now = new Date();
   const doc = {
+    ...(taskNumber !== undefined ? { taskNumber } : {}),
+    ...(playgroundId ? { playgroundId } : {}),
     title,
     moduleKey,
     taskMode,
@@ -926,8 +1040,18 @@ export async function updateAssignment(
     const n = Number(raw.maxMarks);
     if (Number.isFinite(n) && n > 0 && n <= 1000) patch.maxMarks = Math.round(n);
   }
+  if (raw.taskNumber !== undefined) {
+    const n = Number(raw.taskNumber);
+    if (Number.isFinite(n) && n >= 1 && n <= 999) patch.taskNumber = Math.floor(n);
+  }
+  if (raw.playgroundId !== undefined) {
+    patch.playgroundId = sanitizePlaygroundId(raw.playgroundId);
+  }
   if ('resourceUrl' in raw) {
-    patch.resourceUrl = sanitizeHttpUrl(raw.resourceUrl, 500);
+    patch.resourceUrl =
+      typeof raw.resourceUrl === 'string' && raw.resourceUrl.trim().startsWith('/')
+        ? raw.resourceUrl.trim().slice(0, 200)
+        : sanitizeHttpUrl(raw.resourceUrl, 500);
   }
   if (typeof raw.published === 'boolean') {
     patch.published = raw.published;
@@ -1001,6 +1125,9 @@ export async function upsertSubmission(params: {
   }
 
   const format = sanitizeSubmissionFormat(assignment.submissionFormat);
+  if (format === 'playground') {
+    throw new Error('Playground coding tasks must be evaluated and submitted from ROBOLUTION Playground.');
+  }
   const rawUrl = params.submissionUrl.trim();
   const safeUrl = rawUrl ? sanitizeHttpUrl(rawUrl, 500) : '';
   if (rawUrl && !safeUrl) {
@@ -1086,6 +1213,99 @@ export async function upsertSubmission(params: {
 
   const doc = await db.collection('submissions').findOne(filter);
   if (!doc) throw new Error('Failed to save submission.');
+  return serializeSubmission(doc);
+}
+
+export async function recordPlaygroundSubmission(params: {
+  assignmentId: string;
+  student: StudentProfile;
+  code: string;
+  evalResult: LineFollowerEvalResult;
+}): Promise<AssignmentSubmission> {
+  if (!ObjectId.isValid(params.assignmentId)) {
+    throw new Error('Invalid task ID.');
+  }
+
+  const db = await getClubDb();
+  const assignment = await db
+    .collection('assignments')
+    .findOne({ _id: new ObjectId(params.assignmentId), published: true });
+  if (!assignment) {
+    throw new Error('Task not found or not currently published.');
+  }
+
+  let teamId: string | null = null;
+  let teamName = '';
+  const team = await getTeamForStudent(params.student.email);
+  if (team) {
+    teamId = team.id;
+    teamName = team.name;
+  }
+
+  const filter =
+    assignment.taskMode === 'team' && teamId
+      ? { assignmentId: params.assignmentId, teamId }
+      : { assignmentId: params.assignmentId, studentEmail: params.student.email };
+
+  const existing = await db.collection('submissions').findOne(filter);
+  const prevAttempts = typeof existing?.attempts === 'number' ? existing.attempts : 0;
+  const attempts = prevAttempts + 1;
+  const prevBest =
+    typeof existing?.bestScore === 'number'
+      ? existing.bestScore
+      : typeof existing?.score === 'number'
+        ? existing.score
+        : 0;
+  const latestScore = Math.round(params.evalResult.totalScore * 10) / 10;
+  const bestScore = Math.round(Math.max(prevBest, latestScore) * 10) / 10;
+
+  const trimmedCode = params.code.slice(0, 16000);
+  const now = new Date();
+  const evalBreakdown: PlaygroundEvalBreakdown = {
+    completion: params.evalResult.breakdown.completion,
+    accuracy: params.evalResult.breakdown.accuracy,
+    speed: params.evalResult.breakdown.speed,
+    smoothness: params.evalResult.breakdown.smoothness,
+    elapsedSec: params.evalResult.elapsedSec,
+    progressPct: params.evalResult.progressPct,
+    maeCm: params.evalResult.maeCm,
+  };
+
+  await db.collection('submissions').updateOne(
+    filter,
+    {
+      $set: {
+        teamId,
+        teamName,
+        studentEmail: params.student.email,
+        studentRoll: params.student.roll,
+        studentName: params.student.name,
+        studentBatch: params.student.batch,
+        submissionUrl: '',
+        notes: params.evalResult.summaryMessage,
+        attachmentName: 'controller.py',
+        attachmentType: 'text/x-python',
+        attachmentDataUrl: '',
+        code: trimmedCode,
+        attempts,
+        latestScore,
+        bestScore,
+        score: bestScore,
+        evalBreakdown,
+        status: 'reviewed' as SubmissionStatus,
+        feedback: params.evalResult.summaryMessage,
+        submittedAt: now,
+        reviewedAt: now,
+      },
+      $setOnInsert: {
+        assignmentId: params.assignmentId,
+      },
+    },
+    { upsert: true }
+  );
+
+  const doc = await db.collection('submissions').findOne(filter);
+  if (!doc) throw new Error('Failed to record playground evaluation.');
   return serializeSubmission(doc);
 }
 
